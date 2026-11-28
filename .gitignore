@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+var/
+*.db
+*.sqlite
+.pytest_cache/
+datasets/
+!datasets/README.md
+.DS_Store
