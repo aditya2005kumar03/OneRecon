@@ -380,6 +380,12 @@ def mapping_warnings(mapping: dict, sources: dict[str, SourceView]) -> list[dict
         if g.get("role") == "reconcile" and any(_type_family(t) != "numeric" for t in dtypes.values()):
             warnings.append({"level": "warning", "group": g["id"],
                              "message": f"Reconcile field '{g['name']}' is not numeric in every source"})
+        if not g.get("requires_mapping_file") and not g.get("mapping_file") and g.get("role") not in ("reconcile",) \
+                and len(members) >= 2 and all(sid in sources for sid in members):
+            ov = value_overlap(g, sources)
+            if ov is not None and ov < 0.5:
+                g["requires_mapping_file"] = True
+                g["data_match"] = round(ov, 4)
         if g.get("requires_mapping_file") and not g.get("mapping_file"):
             warnings.append({"level": "error", "group": g["id"],
                              "message": f"'{g['name']}' links fields with different value formats - upload a mapping file"})
@@ -399,6 +405,20 @@ def mapping_warnings(mapping: dict, sources: dict[str, SourceView]) -> list[dict
         warnings.append({"level": "warning", "group": None,
                          "message": "No field to reconcile (amount) selected - only presence/attribute checks will run"})
     return warnings
+
+
+def value_overlap(group: dict, sources: dict[str, SourceView]) -> float | None:
+    """Smallest pairwise data match between the members of a group (None if not computable)."""
+    items = [(sources[sid], col) for sid, col in group.get("members", {}).items()
+             if sid in sources and col in sources[sid].profile.get("columns", {})]
+    if len(items) < 2:
+        return None
+    sets = [normalised_values(s.df[c], s.profile["columns"][c]) for s, c in items]
+    fams = {_type_family(s.profile["columns"][c]["dtype"]) for s, c in items}
+    if fams == {"date"}:
+        return None
+    vals = [overlap(sets[i], sets[j]) for i in range(len(sets)) for j in range(i + 1, len(sets))]
+    return min(vals) if vals else None
 
 
 def preview(mapping: dict, sources: dict[str, SourceView], n: int = 5) -> dict:

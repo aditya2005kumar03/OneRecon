@@ -335,9 +335,8 @@ def execute_run(run_id: int) -> None:
                 stats["prediction_backtest"] = predictive.backtest(fc, result_breaks)
             stats["ai_summary"] = ai_summary(stats, result_breaks)
             run.stats = _jsonable(stats)
-            run.status = "success"
-            wf.status = "success"
-            db.commit()
+            run.status = "success"  # final status; kept as 'running' in the DB until reports/outbound finish
+            db.flush()
             audit.record(db, user or run.triggered_by, "run_completed", "run", run.id, wf.id,
                          {"breaks": len(rows), "pct_reconciled": stats.get("transactional", {}).get("pct_reconciled"),
                           "by_category": stats["breaks"]["by_category"]})
@@ -351,18 +350,26 @@ def execute_run(run_id: int) -> None:
                 log.error("Run %s failed: %s", run_id, traceback.format_exc())
             db.commit()
             audit.record(db, user or run.triggered_by, "run_failed", "run", run.id, wf.id, {"error": run.error})
-        # reports + outbound (for successful and failed runs)
+        # reports + outbound (for successful and failed runs); the run stays 'running' until done
+        run = db.get(ReconRun, run_id)
+        final_status = run.status
+        run.final_status = final_status
+        run.status, run.progress = "running", "reporting & outbound delivery"
+        db.commit()
         try:
             run = db.get(ReconRun, run_id)
+            run.final_status = final_status
             wf = run.workflow
             finalize_reports(db, run, wf)
-            if run.status == "success" or (wf.config or {}).get("outbound", {}).get("on_failure", True):
+            if final_status == "success" or (wf.config or {}).get("outbound", {}).get("on_failure", True):
                 deliver_outbound(db, run, wf)
-            if run.status == "success":
+            if final_status == "success":
                 alert_critical(db, run, wf)
         except Exception:
             log.exception("Post-run reporting/outbound failed for run %s", run_id)
         run = db.get(ReconRun, run_id)
+        run.status = final_status
+        run.workflow.status = final_status
         run.finished_at = utcnow()
         run.duration_ms = int((time.perf_counter() - t0) * 1000)
         run.progress = "done"

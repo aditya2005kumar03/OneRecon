@@ -139,12 +139,15 @@ def save_mapping(wid: int, body: MappingIn, user: User = Depends(get_current_use
             else:
                 db.add(LearnedMapping(source_a=a.upper(), field_a=fa, source_b=b.upper(), field_b=fb,
                                       times_confirmed=0, times_rejected=1))
+    warnings = mapping_warnings(m, views)  # also flags groups whose values need a mapping file
+    cfg["mapping"] = m
+    wf.config = dict(cfg)
     db.commit()
     diff = _diff(old, m, names)
     audit.record(db, user, "mapping_saved", "workflow", wf.id, wf.id,
                  {"version": m["version"], "changes": diff, "groups": len(m["groups"])},
                  justification_source="manual" if any(g.get("origin") == "manual" for g in m["groups"]) else "ai")
-    return {"mapping": m, "warnings": mapping_warnings(m, views)}
+    return {"mapping": m, "warnings": warnings}
 
 
 def _diff(old: dict, new: dict, names: dict) -> list[str]:
@@ -223,6 +226,19 @@ def delete_mapping_file(wid: int, mid: int, user: User = Depends(get_current_use
     db.commit()
     audit.record(db, user, "mapping_file_deleted", "mapping_file", mid, wf.id, {"name": mf.name})
     return {"ok": True}
+
+
+@router.get("/reference/fx")
+def fx_reference(_: User = Depends(get_current_user)):
+    """Illustrative reference FX rates (to USD) for optional currency normalisation; edit per workflow."""
+    import csv
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent.parent / "sample_data" / "fx_rates.csv"
+    rates = {}
+    if path.exists():
+        for r in csv.DictReader(path.open(encoding="utf-8")):
+            rates[r["currency"].upper()] = float(r["rate_to_usd"])
+    return {"base": "USD", "rates": rates, "note": "Illustrative reference rates - replace with official rates."}
 
 
 @router.get("/learned-mappings")

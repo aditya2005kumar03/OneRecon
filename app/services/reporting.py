@@ -23,6 +23,10 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
 
 from app.config import get_settings
+
+
+def _status(run) -> str:
+    return getattr(run, "final_status", None) or run.status
 from app.services.masking import mask_value
 from app.services.recon_engine import CATEGORY_LABELS
 
@@ -130,7 +134,7 @@ def build_xlsx(run, workflow, breaks, sources, mapping, audit_rows, mask: bool, 
     ws.append(["OneRecon reconciliation report"])
     ws["A1"].font = Font(bold=True, size=14)
     for k, v in [("Workflow", workflow.name), ("Period", run.period or workflow.period or ""), ("Run", run.run_no),
-                 ("Status", run.status), ("Started", str(run.started_at or "")), ("Finished", str(run.finished_at or "")),
+                 ("Status", _status(run)), ("Started", str(run.started_at or "")), ("Finished", str(run.finished_at or "")),
                  ("Triggered by", run.triggered_by), ("Records reconciled (keys)", st.get("transactional", {}).get("keys_total")),
                  ("% fully reconciled", st.get("transactional", {}).get("pct_reconciled")),
                  ("Total breaks", st.get("breaks", {}).get("total")), ("Error", run.error or ""),
@@ -205,10 +209,10 @@ def build_pdf(run, workflow, breaks, sources, mapping, audit_rows, mask: bool, f
 
     els = [Paragraph("OneRecon Reconciliation Report", h1),
            Paragraph(f"Workflow: <b>{esc(workflow.name)}</b> &nbsp; Period: {esc(run.period or workflow.period or 'n/a')} "
-                     f"&nbsp; Run #{run.run_no} &nbsp; Status: <b>{esc(run.status.upper())}</b> &nbsp; Generated "
+                     f"&nbsp; Run #{run.run_no} &nbsp; Status: <b>{esc(_status(run).upper())}</b> &nbsp; Generated "
                      f"{datetime.utcnow():%Y-%m-%d %H:%M} UTC &nbsp; Triggered by {esc(run.triggered_by)}", body)]
     els += [Spacer(1, 4), table([[P(DISCLAIMER, body)]], [265 * mm]), Spacer(1, 6)]
-    if run.status == "failed":
+    if _status(run) == "failed":
         els += [Paragraph("Run failed", h2), P(run.error or "unknown error", body)]
 
     els.append(Paragraph("Executive summary", h2))

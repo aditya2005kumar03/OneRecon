@@ -20,6 +20,10 @@ import pandas as pd
 from sqlalchemy import create_engine
 
 from app.config import get_settings
+
+
+def _status(run) -> str:
+    return getattr(run, "final_status", None) or run.status
 from app.services.ingestion import redact, resolve_env
 from app.services.notify import parse_recipients, send_email
 
@@ -49,7 +53,7 @@ def validate_methods(methods: list[dict]) -> list[dict]:
 def summary_payload(run, workflow) -> dict:
     st = run.stats or {}
     return {"workflow_id": workflow.id, "workflow": workflow.name, "run_id": run.id, "run_no": run.run_no,
-            "period": run.period, "status": run.status, "started_at": str(run.started_at), "finished_at": str(run.finished_at),
+            "period": run.period, "status": _status(run), "started_at": str(run.started_at), "finished_at": str(run.finished_at),
             "totals": st.get("totals"), "transactional": st.get("transactional"), "breaks": st.get("breaks"),
             "error": run.error}
 
@@ -89,11 +93,11 @@ def deliver(run, workflow, breaks_df: pd.DataFrame, reports: dict) -> list[dict]
             elif t == "email":
                 to = parse_recipients(m.get("target"))
                 st = run.stats or {}
-                body = (f"OneRecon reconciliation '{workflow.name}' run #{run.run_no} finished with status {run.status}.\n"
+                body = (f"OneRecon reconciliation '{workflow.name}' run #{run.run_no} finished with status {_status(run)}.\n"
                         f"Breaks: {st.get('breaks', {}).get('total', 0)}; "
                         f"% reconciled: {st.get('transactional', {}).get('pct_reconciled', 'n/a')}\n\n"
                         "The PDF report is attached. Final decisions rest with authorised personnel.")
-                status, detail = send_email(to, f"[OneRecon] {workflow.name} - run {run.run_no} {run.status}", body,
+                status, detail = send_email(to, f"[OneRecon] {workflow.name} - run {run.run_no} {_status(run)}", body,
                                             [reports.get("pdf")] if reports.get("pdf") else [])
                 results.append({"method": "email", "target": ", ".join(to), "status": status, "detail": detail})
             elif t == "database":
