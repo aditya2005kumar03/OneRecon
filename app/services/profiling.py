@@ -115,7 +115,8 @@ def profile_column(series: pd.Series) -> dict:
     info = infer_type(series)
     vc = non_null.value_counts()
     top5 = [{"value": str(k), "count": int(v)} for k, v in vc.head(5).items()]
-    pat = Counter(pattern_of(v) for v in non_null.head(20000))
+    pat_sample = non_null if len(non_null) <= 20000 else non_null.sample(20000, random_state=3)
+    pat = Counter(pattern_of(v) for v in pat_sample)
     prof = {
         "dtype": info["dtype"],
         "records": total,
@@ -125,6 +126,7 @@ def profile_column(series: pd.Series) -> dict:
         "distinct_ratio": round(vc.shape[0] / max(len(non_null), 1), 4),
         "top5": top5,
         "patterns": [{"pattern": p, "count": c} for p, c in pat.most_common(3)],
+        "pattern_sample": int(len(pat_sample)),
         "min_length": int(non_null.str.len().min()) if len(non_null) else 0,
         "max_length": int(non_null.str.len().max()) if len(non_null) else 0,
     }

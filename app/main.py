@@ -1,0 +1,98 @@
+"""OneRecon FastAPI application factory.
+
+Run:  uvicorn app.main:app --port 8000
+"""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func, select
+
+from app import audit
+from app.config import get_settings
+from app.db import create_all, init_engine, session_scope
+from app.logging_config import configure_logging
+from app.models import ROLE_APPROVER, ROLE_INVESTIGATOR, BusinessRule, User
+from app.security import hash_password
+from app.services.rules_engine import parse_rules_text
+
+log = logging.getLogger("onerecon")
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND = ROOT / "frontend"
+DEFAULT_RULES = ROOT / "sample_data" / "business_rules.txt"
+
+
+def bootstrap() -> None:
+    s = get_settings()
+    with session_scope() as db:
+        if not db.scalar(select(func.count()).select_from(BusinessRule)) and DEFAULT_RULES.exists():
+            rules = parse_rules_text(DEFAULT_RULES.read_text(encoding="utf-8"))
+            for r in rules:
+                db.add(BusinessRule(code=r.code, field=r.field, rule_type=r.rule_type, param=r.param, message=r.message))
+            log.info("Loaded %d default business rules", len(rules))
+        if not db.scalar(select(func.count()).select_from(User)):
+            created = []
+            for uname, pwd, role in ((s.bootstrap_approver, s.bootstrap_approver_password, ROLE_APPROVER),
+                                     (s.bootstrap_investigator, s.bootstrap_investigator_password, ROLE_INVESTIGATOR)):
+                if uname and pwd:
+                    db.add(User(username=uname, full_name=uname, role=role, password_hash=hash_password(pwd)))
+                    created.append(uname)
+            if created:
+                db.flush()
+                audit.record(db, None, "users_bootstrapped", "user", ",".join(created), commit=False)
+                log.info("Bootstrapped users: %s", ", ".join(created))
+            else:
+                log.warning("No users exist. Create one with: python scripts/create_user.py <username> <role>")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    configure_logging(s.log_level, s.logs_dir)
+    init_engine(s.database_url)
+    create_all()
+    bootstrap()
+    log.info("OneRecon started (db=%s)", s.database_url.split("@")[-1])
+    yield
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="OneRecon", version="1.0.0", lifespan=lifespan,
+                  description="Workflow-driven, AI-assisted multi-system reconciliation")
+    from app.api import admin, auth, mapping, runs, workflows
+    for r in (auth.router, workflows.router, mapping.router, runs.router, admin.router):
+        app.include_router(r)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError):
+        msgs = []
+        for e in exc.errors():
+            loc = ".".join(str(x) for x in e.get("loc", []) if x not in ("body", "query"))
+            msgs.append(f"{loc}: {e.get('msg')}" if loc else e.get("msg"))
+        return JSONResponse(status_code=422, content={"detail": "; ".join(msgs)})
+
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception):
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": "Internal error - see server log for details"})
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "service": "OneRecon"}
+
+    if FRONTEND.exists():
+        app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+        @app.get("/", include_in_schema=False)
+        def index():
+            return FileResponse(FRONTEND / "index.html")
+    return app
+
+
+app = create_app()
