@@ -143,12 +143,12 @@ def pair_score(ctx: _Ctx, sa: SourceView, fa: str, sb: SourceView, fb: str, lear
     if min(len(va), len(vb)) < 3:
         data *= 0.5  # tiny value domains overlap by chance
     linked = 0.0
-    if compat and data < potential_t and pa["dtype"] == pb["dtype"] == "identifier":
+    if compat and data < potential_t and {pa["dtype"], pb["dtype"]} <= {"identifier", "categorical"}:
         pat_a, share_a = _dominant_pattern(pa)
         pat_b, share_b = _dominant_pattern(pb)
         if pat_a and pat_b and pat_a != pat_b and share_a > 0.9 and share_b > 0.9:
             da, db = ctx.digs(sa, fa), ctx.digs(sb, fb)
-            if len(da) > 10 and len(db) > 10:
+            if len(da) >= 5 and len(db) >= 5:
                 linked = overlap(da, db)
     spec_hit = key_spec.get(sa.name.upper()) == fa and key_spec.get(sb.name.upper()) == fb
     l = learned.get(((sa.name.upper(), fa), (sb.name.upper(), fb)))
