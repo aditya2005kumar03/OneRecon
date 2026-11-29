@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+import time
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
@@ -267,19 +268,15 @@ def run():
         page.goto(BASE + "/users")
         page.get_by_role("button", name="New user").click()
         dlg = page.get_by_role("dialog")
-        dlg.get_by_label("Username").fill("e2e_user"); dlg.get_by_label("Initial password").fill("short")
+        uname = f"e2e_{int(time.time())}"  # users can't be deleted, only deactivated, so each run makes a new one
+        dlg.get_by_label("Username").fill(uname); dlg.get_by_label("Initial password").fill("short")
         dlg.get_by_role("button", name="Create user").click()
         expect(dlg.get_by_role("alert")).to_contain_text("at least 8")
         dlg.get_by_label("Initial password").fill("e2e-password-1")
         dlg.get_by_role("button", name="Create user").click()
-        if page.get_by_text("already exists").count() == 0:
-            toast(page, "e2e_user created")
-        else:
-            page.keyboard.press("Escape")
-        row = page.locator("tr").filter(has_text="e2e_user")
-        btn = row.get_by_role("button", name=re.compile("Deactivate|Activate"))
-        btn.click()
-        toast(page, re.compile("e2e_user (de)?activated"))
+        toast(page, f"{uname} created")
+        page.locator("tr").filter(has_text=uname).get_by_role("button", name="Deactivate").click()
+        toast(page, f"{uname} deactivated")
         shot(page, "10-users")
 
         step("the investigator sees the rejected break back in the queue")
