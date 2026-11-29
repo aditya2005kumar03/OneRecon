@@ -70,14 +70,52 @@ def cleanup():
             c.delete(f"/api/workflows/{w['id']}", headers=h)
 
 
+def resolve_ids():
+    """Run and workflow ids of the seeded August and scenario workflows (no hard-coded ids)."""
+    import httpx
+    c = httpx.Client(base_url=BASE, timeout=60)
+    tok = c.post("/api/auth/login", json={"username": INV[0], "password": INV[1]}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    wfs = {w["name"]: w for w in c.get("/api/workflows", headers=h).json()}
+    aug, scen = wfs["GL-MA-FA August 2026"], wfs.get("GL-MA-FA August 2026 (FA re-keyed)")
+    sugg = None
+    if scen:
+        rid = scen["last_run"]["id"]
+        off = 0
+        while sugg is None:
+            pg = c.get(f"/api/runs/{rid}/breaks?status=OPEN&category=MISSING_RECORD&limit=1000&offset={off}", headers=h).json()
+            sugg = next((b for b in pg["items"] if (b.get("suggested_match") or {}).get("side") == "anchor"), None)
+            off += 1000
+            if off >= pg["total"]:
+                break
+    return aug["id"], aug["last_run"]["id"], aug["last_run"]["run_no"], (scen or {}).get("last_run", {}).get("id"), sugg
+
+
 def run():
+    try:
+        _run()
+    except Exception:
+        for pg in _pages:
+            try:
+                pg.screenshot(path=str(OUT / "failure.png"), full_page=True)
+            except Exception:
+                pass
+        raise
+
+
+_pages: list = []
+
+
+def _run():
     cleanup()
+    aug_wf, aug_run, aug_no, scen_run, sugg = resolve_ids()
     OUT.mkdir(exist_ok=True)
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
 
         def new_page() -> Page:
             pg = browser.new_context(viewport={"width": 1440, "height": 950}, accept_downloads=True).new_page()
+            _pages.insert(0, pg)
             pg.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
             pg.on("console", lambda m: m.type == "error" and errors.append(f"console: {m.text}"))
             return pg
@@ -85,26 +123,26 @@ def run():
         # ---------------------------------------------------------------- investigator
         page = new_page()
         step("unauthenticated deep link redirects to sign-in, then back")
-        page.goto(BASE + "/runs/4")
+        page.goto(f"{BASE}/runs/{aug_run}")
         expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
         page.get_by_label("Username").fill(INV[0]); page.get_by_label("Password").fill("wrong-password")
         page.get_by_role("button", name="Sign in").click()
         expect(page.get_by_role("alert")).to_contain_text("Invalid username or password")
         page.get_by_label("Password").fill(INV[1]); page.get_by_role("button", name="Sign in").click()
-        expect(page.get_by_role("heading", name=re.compile(r"Run #2"))).to_be_visible()
+        expect(page.get_by_role("heading", name=re.compile(rf"Run #{aug_no}"))).to_be_visible()
 
         step("page refresh on a deep link keeps the page")
         page.reload()
         expect(page.get_by_text("Transactions fully reconciled")).to_be_visible()
 
         step("investigator submits a break with the AI cause")
-        dlg = open_break_with_status(page, 4, "Open")
+        dlg = open_break_with_status(page, aug_run, "Open")
         code = dlg.locator("div.num").first.inner_text()
         dlg.get_by_role("button", name="Keep AI cause and submit").click()
         toast(page, "Cause submitted for approval")
 
         step("override needs a written cause; then submits")
-        dlg = open_break_with_status(page, 4, "Open")
+        dlg = open_break_with_status(page, aug_run, "Open")
         code2 = dlg.locator("div.num").first.inner_text()
         dlg.get_by_role("button", name="Override and submit").click()
         expect(dlg.get_by_role("alert")).to_contain_text("Write the cause")
@@ -113,7 +151,7 @@ def run():
         toast(page, "Cause submitted for approval")
 
         step("bulk: select two open breaks, keep AI cause")
-        page.goto(f"{BASE}/runs/4")
+        page.goto(f"{BASE}/runs/{aug_run}")
         page.get_by_label("Status").select_option(label="Open")
         page.wait_for_load_state("networkidle")
         expect(page.locator("tr[tabindex='0']").first).to_contain_text("Open")
@@ -123,11 +161,34 @@ def run():
         page.get_by_role("button", name="Keep AI cause").click()
         toast(page, re.compile(r"2 submitted"))
 
+        sugg_code = None
+        if scen_run and sugg:
+            step("scenario run: matching panel, chart and table views")
+            page.goto(f"{BASE}/runs/{scen_run}")
+            panel = page.locator("section").filter(has=page.get_by_role("heading", name="Matching beyond the key"))
+            expect(panel).to_be_visible()
+            expect(panel.get_by_text(re.compile(r"leftovers recovered")).last).to_be_visible()
+            expect(panel.get_by_role("img", name=re.compile(r"^FA:"))).to_be_visible()
+            panel.get_by_role("button", name="Show as table").click()
+            expect(panel.get_by_role("row", name="FA")).to_be_visible()
+            shot(page, "10-matching-panel")
+
+            step("investigator accepts a suggested match")
+            page.get_by_label("Search breaks").fill(sugg["key"]); page.keyboard.press("Enter")
+            page.wait_for_load_state("networkidle")
+            page.locator("tr[tabindex='0']").filter(has_text=sugg["code"]).first.click()
+            dlg = page.get_by_role("dialog")
+            expect(dlg.get_by_text("Possibly the same transaction")).to_be_visible()
+            expect(dlg.get_by_label("Field evidence")).to_contain_text("evidence")
+            dlg.get_by_role("button", name="Accept suggested match and submit").click()
+            toast(page, "Submitted for approval")
+            sugg_code = sugg["code"]
+
         step("dashboard, workflow steps, lineage, copilot screenshots (light)")
         page.goto(BASE + "/"); shot(page, "01-dashboard-light")
         for s in ("sources", "mapping", "rules", "outbound", "run", "history"):
-            page.goto(f"{BASE}/workflows/3/{s}"); page.wait_for_load_state("networkidle"); shot(page, f"02-workflow-{s}-light")
-        page.goto(f"{BASE}/workflows/3/lineage"); shot(page, "03-lineage-light")
+            page.goto(f"{BASE}/workflows/{aug_wf}/{s}"); page.wait_for_load_state("networkidle"); shot(page, f"02-workflow-{s}-light")
+        page.goto(f"{BASE}/workflows/{aug_wf}/lineage"); shot(page, "03-lineage-light")
         page.get_by_label("Transaction key").fill("C154539CE5BD5197"); page.get_by_role("button", name="Trace").click()
         expect(page.get_by_text("Breaks on this transaction")).to_be_visible()
 
@@ -223,7 +284,7 @@ def run():
         step("dark theme toggle persists across pages")
         page.get_by_role("button", name="Switch to dark theme").click()
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-        for path, name in (("/", "dashboard"), ("/runs/4", "run"), ("/workflows/3/mapping", "mapping"), ("/breaks", "workbench")):
+        for path, name in (("/", "dashboard"), (f"/runs/{aug_run}", "run"), (f"/workflows/{aug_wf}/mapping", "mapping"), ("/breaks", "workbench")):
             page.goto(BASE + path); page.wait_for_timeout(500); shot(page, f"08-{name}-dark")
         expect(page.locator("html")).to_have_attribute("data-theme", "dark")
         page.get_by_role("button", name="Switch to light theme").click()
@@ -252,6 +313,17 @@ def run():
         expect(dlg.get_by_text("Submitted cause")).to_be_visible()
         dlg.get_by_role("button", name="Approve").click()
         toast(page, "Break approved")
+
+        if sugg_code:
+            step("approver sees the proposed link and approves it")
+            page.get_by_label("Search breaks").fill(sugg_code); page.keyboard.press("Enter")
+            page.wait_for_load_state("networkidle")
+            page.locator("tr[tabindex='0']").filter(has_text=sugg_code).first.click()
+            dlg = page.get_by_role("dialog")
+            expect(dlg.get_by_text(re.compile(r"^Links .+ in FA to "))).to_be_visible()
+            dlg.get_by_role("button", name="Approve").click()
+            toast(page, "Break approved")
+            expect(page.get_by_role("dialog")).to_have_count(0)
 
         step("reject requires a comment")
         page.get_by_label("Search breaks").fill(code2); page.keyboard.press("Enter")

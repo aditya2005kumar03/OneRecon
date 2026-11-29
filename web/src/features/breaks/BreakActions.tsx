@@ -46,6 +46,9 @@ export function BreakActions({ b, role, onDone }: { b: BreakDetail; role: Role; 
             <div className="text-xs text-muted">Submitted cause · {humanize(b.cause_source ?? "")} · by {b.submitted_by}{b.submitted_at ? `, ${formatDate(b.submitted_at)}` : ""}</div>
             <div className="mt-1">{b.resolution_cause}</div>
             <div className="mt-1 text-xs text-muted">Category: {b.resolution_category}</div>
+            {b.proposed_link && b.status === "SUBMITTED" && (
+              <div className="mt-2 text-[13px]"><div className="num font-medium">Links {b.proposed_link.source_key} in {b.proposed_link.source} to {b.proposed_link.anchor_key}</div><div className="text-xs text-muted">Approving remembers the link for later runs and closes the other record's break.</div></div>
+            )}
           </Notice>
         )}
         {b.decided_by && (

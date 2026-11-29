@@ -12,6 +12,7 @@ import { BreakTable } from "@/features/breaks/BreakTable";
 import { useRun } from "@/hooks/queries";
 import { api } from "@/lib/api";
 import { formatDate, formatDuration, formatMoney, formatNumber, humanize, isNonZeroMoney } from "@/lib/format";
+import { MatchingPanel } from "./MatchingPanel";
 import { ReconStrip } from "./ReconStrip";
 
 export default function RunPage() {
@@ -85,6 +86,8 @@ export default function RunPage() {
             <CardBody><PriorityBar data={st.priorities ?? {}} /><h3 className="mb-2 mt-6 text-sm">By disagreeing system</h3><BarList data={st.breaks?.by_source ?? {}} /></CardBody>
           </Card>
         </div>
+
+        <MatchingPanel runId={id} stats={st.matching} />
 
         {r.deliveries.length > 0 && (
           <Card className="mb-6">

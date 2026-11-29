@@ -38,6 +38,11 @@
   --chart-4: #3b54c9;
   --chart-5: #7b8aa3;
   --chart-6: #b42335;
+  /* matching passes (validated with the dataviz validator, light surface): learned, rule, probabilistic, suggested */
+  --match-learned: #ee7fac;
+  --match-rule: #3b54c9;
+  --match-prob: #00a38a;
+  --match-suggested: #d29a00;
   color-scheme: light;
 }
 
@@ -74,6 +79,11 @@
   --chart-4: #c4cfff;
   --chart-5: #6f7f9c;
   --chart-6: #f2737f;
+  /* matching passes, stepped for the dark surface #111a2c (validated) */
+  --match-learned: #e24d8b;
+  --match-rule: #6b84f0;
+  --match-prob: #13a58e;
+  --match-suggested: #c9930a;
   color-scheme: dark;
 }
 

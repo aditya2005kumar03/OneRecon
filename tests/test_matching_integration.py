@@ -165,3 +165,14 @@ def test_accept_then_approve_creates_link_and_next_run_uses_it(client, inv, appr
     assert nxt["stats"]["matching"]["sources"]["FA"]["learned"] >= 1
     missing = [x for x in _all_breaks(client, inv, nxt["id"], "category=MISSING_RECORD") if x["key"] == anchor_key]
     assert not [x for x in missing if "FA" in x["deviating_source"]]
+
+
+def test_matching_settings_validated_and_saved(client, inv):
+    wid = client.post("/api/workflows", json={"name": "Matching settings", "period": "2026-08"}, headers=inv).json()["id"]
+    bad = client.patch(f"/api/workflows/{wid}", json={"matching": {"auto_match_threshold": 0.8, "suggest_threshold": 0.9}}, headers=inv)
+    assert bad.status_code == 400 and "suggest" in bad.json()["detail"].lower()
+    assert client.patch(f"/api/workflows/{wid}", json={"matching": {"match_date_window_days": -1}}, headers=inv).status_code == 400
+    ok = client.patch(f"/api/workflows/{wid}", json={"matching": {"rule_pass": False, "auto_match_threshold": 0.995}}, headers=inv)
+    assert ok.status_code == 200
+    m = ok.json()["config"]["matching"]
+    assert m["rule_pass"] is False and m["auto_match_threshold"] == 0.995 and m["suggest_threshold"] == 0.8

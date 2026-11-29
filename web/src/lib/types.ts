@@ -43,7 +43,28 @@ export interface RunStats {
   prediction_backtest?: { watchlist_precision: number | null; watchlist_hits: number; watchlist_flagged: number; volume_mape: number | null };
   reproducibility?: { run_fingerprint: string; input_digests: Record<string, string | null> };
   dimensional?: Record<string, { breaks: number; members: number }>;
+  matching?: MatchingStats;
 }
+
+export interface MatchingConfig {
+  rule_pass: boolean; probabilistic_pass: boolean; match_date_window_days: number;
+  auto_match_threshold: number; suggest_threshold: number;
+}
+export interface MatchSourceStats {
+  records: number; exact: number; empty_keys: number; learned: number; rule: number; probabilistic: number;
+  suggested: number; stale_links: number; excluded_twins: number; ambiguous: number;
+  unmatched_anchor: number; unmatched_source: number; rule_skipped?: string;
+  probabilistic_training?: { method?: string; label_pairs?: number; seed?: number; prior?: number; skipped?: string; fields?: string[] };
+}
+export interface MatchingStats {
+  anchor: string; config: MatchingConfig; sources: Record<string, MatchSourceStats>; matched: number; suggested: number;
+}
+export interface MatchEvidence { name: string; level: string; weight?: number }
+export interface SuggestedMatchInfo {
+  source: string; side: "anchor" | "source"; probability: number; fields: MatchEvidence[];
+  candidate_key: string; anchor_key?: string; source_key?: string;
+}
+export interface ProposedLink { source: string; source_key: string; anchor_key: string }
 
 export interface Delivery { method: string; target: string; status: string; detail: string; ts: string }
 
@@ -123,6 +144,7 @@ export interface WorkflowConfig {
   alerts?: { recipients?: string };
   outbound?: { methods?: OutboundMethod[]; on_failure?: boolean };
   mapping?: Mapping | null;
+  matching?: Partial<MatchingConfig>;
 }
 
 export interface Workflow {
@@ -144,7 +166,7 @@ export interface Break {
   cause_source: string | null; submitted_by: string | null; submitted_at: string | null; decided_by: string | null;
   decided_at: string | null; approver_comment: string | null; investigator_comment: string | null;
   ticket_ref: string | null; ticket_url: string | null; carried_from: number | null; suggested_category?: string;
-  learned: boolean;
+  learned: boolean; suggested_match?: SuggestedMatchInfo | null; proposed_link?: ProposedLink | null;
 }
 export interface LearnedSuggestion {
   category?: string; text?: string; confidence?: number; examples?: { code: string; cause: string }[];

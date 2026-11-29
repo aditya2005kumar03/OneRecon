@@ -78,3 +78,11 @@ describe("maker-checker actions", () => {
     expect(screen.queryByRole("button", { name: /ticket/i })).not.toBeInTheDocument();
   });
 });
+
+describe("accepted match suggestions", () => {
+  it("shows the approver which link they are approving", () => {
+    setup("approver", brk("SUBMITTED", { resolution_cause: "Same transaction", submitted_by: "investigator1",
+      proposed_link: { source: "FA", source_key: "M26-ABC", anchor_key: "K1" } } as Partial<BreakDetail>));
+    expect(screen.getByText(/Links M26-ABC in FA to K1/)).toBeInTheDocument();
+  });
+});

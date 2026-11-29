@@ -10,6 +10,7 @@ import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { useAct, useRules } from "@/hooks/queries";
 import { api } from "@/lib/api";
 import type { WorkflowDetail } from "@/lib/types";
+import { MatchingSettings, matchingError, matchingForm, matchingPayload } from "./MatchingSettings";
 
 type TolKey = "amount_abs" | "amount_pct" | "date_days" | "aggregate_pct" | "aggregate_abs";
 const TOLS: [TolKey, string, string, number][] = [
@@ -34,6 +35,7 @@ export function RulesStep({ wf }: { wf: WorkflowDetail }) {
   const [fxOn, setFxOn] = useState(!!c.fx?.enabled);
   const [fxText, setFxText] = useState<string | null>(c.fx?.rates ? JSON.stringify(c.fx.rates, null, 1) : null);
   const [recipients, setRecipients] = useState(c.alerts?.recipients ?? "");
+  const [matching, setMatching] = useState(() => matchingForm(c.matching));
   const [error, setError] = useState("");
   const act = useAct();
   const navigate = useNavigate();
@@ -44,10 +46,13 @@ export function RulesStep({ wf }: { wf: WorkflowDetail }) {
     let rates: Record<string, number>;
     try { rates = JSON.parse(fxValue || "{}"); } catch { setError("The FX rates aren't valid JSON. Use the form {\"EUR\": 1.08}."); return; }
     for (const [k, label] of TOLS) if (Number.isNaN(Number(tol[k])) || Number(tol[k]) < 0) { setError(`${label} must be a number of 0 or more.`); return; }
+    const mErr = matchingError(matching);
+    if (mErr) { setError(mErr); return; }
     const ok = await act(() => api.patch(`/api/workflows/${wf.id}`, {
       tolerances: Object.fromEntries(TOLS.map(([k]) => [k, Number(tol[k])])),
       materiality_cap: Number(cap), close_deadline: deadline || "", extra_dimensions: [...dims],
       rules: { apply_all: applyAll, codes: [...codes] }, fx: { enabled: fxOn, base: "USD", rates }, alerts: { recipients },
+      matching: matchingPayload(matching),
     }), "Rules and tolerances saved");
     if (ok) navigate(`/workflows/${wf.id}/outbound`);
   }
@@ -105,6 +110,7 @@ export function RulesStep({ wf }: { wf: WorkflowDetail }) {
           </div>
         </Card>
       </div>
+      <div className="mt-4 grid gap-4 xl:grid-cols-2"><MatchingSettings value={matching} onChange={(v) => { setMatching(v); setError(""); }} /></div>
       {error && <p role="alert" className="mt-4 text-sm text-crimson">{error}</p>}
       <div className="mt-4"><Button variant="primary" onClick={save}>Save and continue</Button></div>
     </>

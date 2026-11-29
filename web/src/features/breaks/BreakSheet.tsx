@@ -13,6 +13,7 @@ import { api, qs } from "@/lib/api";
 import { formatDate, formatMoney, formatNumber, formatPct, humanize } from "@/lib/format";
 import type { BreakDetail, TransactionLineage as TL } from "@/lib/types";
 import { BreakActions } from "./BreakActions";
+import { SuggestedMatch } from "./SuggestedMatch";
 
 export function BreakSheet({ id, mask, onClose }: { id: number; mask?: string; onClose: () => void }) {
   const user = useUser();
@@ -95,6 +96,8 @@ function BreakBody({ b, role, onDone }: { b: BreakDetail; role: "investigator" |
           })}
         </CardBody>
       </Card>
+
+      {b.suggested_match && <SuggestedMatch b={b} role={role} onDone={onDone} />}
 
       <BreakActions b={b} role={role} onDone={onDone} />
 

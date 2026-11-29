@@ -50,6 +50,24 @@ class WorkflowPatch(BaseModel):
     close_deadline: str | None = None
     fx: dict | None = None
     sensitive_fields: list[str] | None = None
+    matching: dict | None = None
+
+
+def _check_matching(cur: dict, new: dict) -> dict:
+    from app.services.matching import DEFAULTS
+    m = {**DEFAULTS, **(cur or {}), **{k: v for k, v in new.items() if k in DEFAULTS}}
+    try:
+        m["rule_pass"], m["probabilistic_pass"] = bool(m["rule_pass"]), bool(m["probabilistic_pass"])
+        m["match_date_window_days"] = int(m["match_date_window_days"])
+        auto, sug = float(m["auto_match_threshold"]), float(m["suggest_threshold"])
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Matching settings must be numbers and true/false values")
+    if not 0 <= m["match_date_window_days"] <= 31:
+        raise HTTPException(400, "The matching date window must be between 0 and 31 days")
+    if not (0.5 <= sug < auto <= 1):
+        raise HTTPException(400, "Thresholds must satisfy 0.5 <= suggest threshold < automatic threshold <= 1")
+    m["auto_match_threshold"], m["suggest_threshold"] = auto, sug
+    return m
 
 
 def _check_period(p: str | None):
@@ -134,6 +152,9 @@ def update_workflow(wid: int, body: WorkflowPatch, user: User = Depends(get_curr
                     raise HTTPException(400, f"Tolerance '{k}' must be a non-negative number")
         cfg["tolerances"] = t
         changes["tolerances"] = t
+    if body.matching is not None:
+        cfg["matching"] = _check_matching(cfg.get("matching") or {}, body.matching)
+        changes["matching"] = cfg["matching"]
     if body.outbound is not None:
         try:
             methods = validate_methods(body.outbound.get("methods", []))
