@@ -21,3 +21,4 @@ defusedxml==0.7.1
 reportlab==4.2.5
 # Used only to run the dataset's MA REST API servers locally
 Flask==3.1.0
+splink>=5,<6          # Phase 3 probabilistic matching (brings DuckDB); optional at runtime
