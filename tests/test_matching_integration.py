@@ -102,3 +102,66 @@ def test_rerun_same_fingerprint(client, inv, wf, first_run):
     again = _run(client, inv, wf)
     assert again["fingerprint"] == first_run["fingerprint"]
     assert again["stats"]["matching"]["sources"]["FA"] == first_run["stats"]["matching"]["sources"]["FA"]
+
+
+# ------------------------------------------------------------------ task 5: accepting a suggestion (maker-checker)
+
+def _links(wid):
+    from sqlalchemy import select
+    from app.db import session_scope
+    from app.models import MatchLink
+    with session_scope() as db:
+        return [(x.source_key, x.anchor_key) for x in db.scalars(select(MatchLink).where(MatchLink.workflow_id == wid))]
+
+
+def _suggested(client, inv, rid, side):
+    items = _all_breaks(client, inv, rid, "status=OPEN")
+    return [b for b in items if (b.get("suggested_match") or {}).get("side") == side]
+
+
+def test_accept_match_requires_suggestion(client, inv, first_run):
+    b = client.get(f"/api/runs/{first_run['id']}/breaks?category=AMOUNT_MISMATCH&limit=1", headers=inv).json()["items"][0]
+    r = client.post(f"/api/breaks/{b['id']}/accept-match", json={"comment": ""}, headers=inv)
+    assert r.status_code == 409 and "suggested match" in r.json()["detail"]
+
+
+def test_maker_cannot_approve_own_match(client, inv, appr, first_run):
+    b = _suggested(client, inv, first_run["id"], "source")[0]
+    assert client.post(f"/api/breaks/{b['id']}/accept-match", json={}, headers=appr).status_code == 403
+    r = client.post(f"/api/breaks/{b['id']}/accept-match", json={"comment": "same txn"}, headers=inv)
+    assert r.status_code == 200
+    assert client.post(f"/api/breaks/{b['id']}/decision", json={"decision": "approve"}, headers=inv).status_code == 403
+
+
+def test_accept_then_reject_no_link(client, inv, appr, wf, first_run):
+    b = next(x for x in _suggested(client, inv, first_run["id"], "source"))
+    sm = b["suggested_match"]
+    before = _links(wf)
+    r = client.post(f"/api/breaks/{b['id']}/accept-match", json={"comment": "looks the same"}, headers=inv).json()
+    assert r["status"] == "SUBMITTED" and r["resolution_category"] == "Key mismatch"
+    assert r["cause_source"] == "match_suggestion"
+    assert r["proposed_link"] == {"source": "FA", "source_key": sm["source_key"], "anchor_key": sm["candidate_key"]}
+    assert client.post(f"/api/breaks/{b['id']}/decision", json={"decision": "reject", "comment": "different trade"},
+                       headers=appr).json()["status"] == "REJECTED"
+    assert _links(wf) == before
+
+
+def test_accept_then_approve_creates_link_and_next_run_uses_it(client, inv, appr, wf, first_run):
+    b = _suggested(client, inv, first_run["id"], "anchor")[0]
+    sm = b["suggested_match"]
+    anchor_key, source_key = sm["anchor_key"], sm["candidate_key"]
+    r = client.post(f"/api/breaks/{b['id']}/accept-match", json={"comment": ""}, headers=inv).json()
+    assert r["proposed_link"] == {"source": "FA", "source_key": source_key, "anchor_key": anchor_key}
+    assert "probabilistic match" in r["resolution_cause"]
+    d = client.post(f"/api/breaks/{b['id']}/decision", json={"decision": "approve"}, headers=appr).json()
+    assert d["status"] == "APPROVED"
+    assert (source_key, anchor_key) in _links(wf)
+    pair_key = f"FA{source_key}" if source_key.startswith("#row") else source_key
+    paired = [x for x in _all_breaks(client, inv, first_run["id"], f"q={pair_key}") if x["key"] == pair_key]
+    assert paired and all(x["status"] == "LINKED" for x in paired)
+    nxt = _run(client, inv, wf)
+    m = client.get(f"/api/runs/{nxt['id']}/matches?pass=learned", headers=inv).json()["items"]
+    assert any(x["source_key"] == source_key and x["anchor_key"] == anchor_key for x in m)
+    assert nxt["stats"]["matching"]["sources"]["FA"]["learned"] >= 1
+    missing = [x for x in _all_breaks(client, inv, nxt["id"], "category=MISSING_RECORD") if x["key"] == anchor_key]
+    assert not [x for x in missing if "FA" in x["deviating_source"]]

@@ -234,6 +234,74 @@ def submit_cause(bid: int, body: SubmitIn, user: User = Depends(require_investig
     return break_dict(b, full=True)
 
 
+class AcceptMatchIn(BaseModel):
+    comment: str = ""
+
+
+def _link_of(sm: dict) -> dict:
+    if sm.get("side") == "anchor":
+        return {"source": sm["source"], "source_key": sm["candidate_key"], "anchor_key": sm["anchor_key"]}
+    return {"source": sm["source"], "source_key": sm["source_key"], "anchor_key": sm["candidate_key"]}
+
+
+@router.post("/breaks/{bid}/accept-match")
+def accept_match(bid: int, body: AcceptMatchIn, user: User = Depends(require_investigator), db: Session = Depends(get_db)):
+    """Maker step for a probabilistic suggestion: 'these two records are the same transaction'.
+    Nothing is linked until an approver approves; the link then applies from the next run (pass 1)."""
+    b = get_break(db, bid)
+    sm = (b.ai_evidence or {}).get("suggested_match")
+    if not sm:
+        raise HTTPException(409, f"Break {b.code} has no suggested match to accept")
+    if b.status not in ACTIONABLE:
+        raise HTTPException(409, f"Break {b.code} is {b.status} - only OPEN or REJECTED breaks can be submitted")
+    link = _link_of(sm)
+    before = {"status": b.status, "cause": b.resolution_cause, "category": b.resolution_category}
+    other = link["source_key"] if sm.get("side") == "anchor" else link["anchor_key"]
+    b.resolution_cause = (f"Same transaction as {other} in {sm['source'] if sm.get('side') == 'anchor' else 'the anchor'} "
+                          f"(probabilistic match, p={float(sm['probability']):.3f})"
+                          + (f" | Investigator note: {body.comment}" if body.comment else ""))
+    b.resolution_category = "Key mismatch"
+    b.cause_source = "match_suggestion"
+    b.ai_evidence = {**(b.ai_evidence or {}), "proposed_link": link}
+    b.investigator_comment = body.comment or None
+    b.status, b.submitted_by, b.submitted_at = "SUBMITTED", user.username, utcnow()
+    b.decided_by = b.decided_at = b.approver_comment = None
+    audit.record(db, user, "break_submitted", "break", b.id, b.workflow_id,
+                 {"code": b.code, "before": before, "cause": b.resolution_cause, "category": b.resolution_category,
+                  "proposed_link": link, "probability": sm.get("probability"), "via": "accept_match"},
+                 justification_source=b.cause_source, commit=False)
+    db.commit()
+    return break_dict(b, full=True)
+
+
+def _apply_link(db: Session, b: Break, user: User) -> None:
+    """On approval of an accepted suggestion: remember the link and close the other side's break as linked."""
+    from app.models import DataSource
+    link = (b.ai_evidence or {}).get("proposed_link")
+    if not link:
+        return
+    src = db.scalar(select(DataSource).where(DataSource.workflow_id == b.workflow_id, DataSource.name == link["source"]))
+    if src is None:
+        return
+    row = db.scalar(select(MatchLink).where(MatchLink.workflow_id == b.workflow_id, MatchLink.source_id == src.id,
+                                           MatchLink.source_key == link["source_key"]))
+    if row is None:
+        row = MatchLink(workflow_id=b.workflow_id, source_id=src.id, source_key=link["source_key"])
+        db.add(row)
+    row.anchor_key, row.approved_by, row.approved_at, row.run_id = link["anchor_key"], user.username, utcnow(), b.run_id
+    sk = link["source_key"]
+    pair_key = link["anchor_key"] if b.key != link["anchor_key"] else (f"{link['source']}{sk}" if sk.startswith("#row") else sk)
+    for p in db.scalars(select(Break).where(Break.run_id == b.run_id, Break.key == pair_key, Break.id != b.id,
+                                            Break.level == "transaction", Break.status.in_(ACTIONABLE))):
+        if p.category not in ("MISSING_RECORD", "UNEXPECTED_RECORD", "DUPLICATE_RECORD", "KEY_MISMATCH", "DATA_QUALITY"):
+            continue
+        p.status = "LINKED"
+        audit.record(db, user, "break_linked", "break", p.id, p.workflow_id,
+                     {"code": p.code, "linked_to": b.code, "link": link}, commit=False)
+    audit.record(db, user, "match_link_approved", "workflow", b.workflow_id, b.workflow_id,
+                 {"break": b.code, **link}, commit=False)
+
+
 class BulkSubmitIn(SubmitIn):
     ids: list[int]
 
@@ -269,6 +337,8 @@ def _decide(db: Session, b: Break, body: DecisionIn, user: User, via: str = "ui"
         raise HTTPException(400, "A comment is required when rejecting")
     b.status = "APPROVED" if body.decision == "approve" else "REJECTED"
     b.decided_by, b.decided_at, b.approver_comment = user.username, utcnow(), body.comment or None
+    if body.decision == "approve":
+        _apply_link(db, b, user)
     audit.record(db, user, f"break_{'approved' if body.decision == 'approve' else 'rejected'}", "break", b.id,
                  b.workflow_id, {"code": b.code, "comment": body.comment, "cause": b.resolution_cause,
                                  "cause_source": b.cause_source, "ai_root_cause": b.ai_root_cause, "via": via},
