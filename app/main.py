@@ -51,6 +51,13 @@ def bootstrap() -> None:
                 continue
             db.add(User(username=uname, full_name=uname, role=role, password_hash=hash_password(pwd)))
             created.append(uname)
+        if s.demo_mode:  # the public demo's shared accounts (password = username, shown on the sign-in page)
+            from app.demo import DEMO_USERS
+            for uname, role in DEMO_USERS.items():
+                if not db.scalar(select(User).where(User.username == uname)):
+                    db.add(User(username=uname, full_name=uname.replace("-", " ").title(), role=role,
+                                password_hash=hash_password(uname)))
+                    created.append(uname)
         if created:
             db.flush()
             audit.record(db, None, "users_bootstrapped", "user", ",".join(created), commit=False)
@@ -74,8 +81,8 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     app = FastAPI(title="OneRecon", version="1.0.0", lifespan=lifespan,
                   description="Workflow-driven, AI-assisted multi-system reconciliation")
-    from app.api import admin, auth, mapping, runs, workflows
-    for r in (auth.router, workflows.router, mapping.router, runs.router, admin.router):
+    from app.api import admin, auth, demo, mapping, runs, workflows
+    for r in (auth.router, workflows.router, mapping.router, runs.router, admin.router, demo.router):
         app.include_router(r)
 
     @app.exception_handler(RequestValidationError)

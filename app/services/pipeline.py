@@ -93,7 +93,17 @@ def ingest_source(db: Session, source: DataSource, user: User, file_path: str | 
             df = read_file(ensure_local(path), original_name or source.file_name, cfg.get("options"))
             origin = f"file {original_name or source.file_name}"
         elif source.method == "api":
-            df, origin = fetch_api(cfg)
+            url = str(cfg.get("url", ""))
+            if url.startswith("/"):  # an endpoint of this app (the demo's MA system): call it in-process
+                from fastapi.testclient import TestClient
+                from app.main import app as this_app
+                local = TestClient(this_app, base_url="http://onerecon.local")
+                try:
+                    df, origin = fetch_api({**cfg, "url": "http://onerecon.local" + url}, local)
+                finally:
+                    local.close()
+            else:
+                df, origin = fetch_api(cfg)
         elif source.method == "database":
             df, origin = read_database(cfg)
         elif source.method == "mq":

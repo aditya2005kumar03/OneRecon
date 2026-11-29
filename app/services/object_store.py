@@ -42,6 +42,9 @@ class LocalStore:
     def delete(self, key: str) -> None:
         return None
 
+    def clear(self) -> None:  # local files are cleared by the caller (demo reset)
+        return None
+
 
 class SupabaseStore:
     name = "supabase"
@@ -98,6 +101,12 @@ class SupabaseStore:
     def delete(self, key: str) -> None:
         self.client.request("DELETE", f"{self.base}/object/{self.bucket}", headers=self.headers,
                             json={"prefixes": [key]})
+
+    def clear(self) -> None:
+        """Delete every object in the bucket (demo reset)."""
+        r = self.client.post(f"{self.base}/bucket/{self.bucket}/empty", headers=self.headers)
+        if r.status_code >= 400 and r.status_code != 404:
+            raise StorageError(f"Could not empty bucket '{self.bucket}': {r.status_code} {r.text[:200]}")
 
 
 def _already_exists(r: httpx.Response) -> bool:
