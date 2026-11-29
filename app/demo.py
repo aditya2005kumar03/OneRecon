@@ -5,6 +5,10 @@ to stop one visitor from spoiling it for the others before the next reset.
 """
 from __future__ import annotations
 
+import json
+import posixpath
+from urllib.parse import urlsplit
+
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -61,22 +65,47 @@ def protect_demo_user(username: str, role=None, is_active=None, password=None) -
                                  "password can't be changed.")
 
 
+MA_PATH = MA_PREFIX + "ma/"
+
+
+def _uses_env(value) -> bool:
+    """True if a visitor-supplied config references a server environment variable (${NAME})."""
+    return "${" in json.dumps(value, default=str)
+
+
+def _ma_only(url: str) -> bool:
+    path = urlsplit(url).path
+    return url.startswith("/") and posixpath.normpath(path).startswith(MA_PATH.rstrip("/") + "/")
+
+
 def check_source(method: str, config: dict) -> None:
-    """No connections out of the demo server: database sources are off, API sources must use the demo's own MA."""
+    """No connections out of the demo server: database sources are off, API sources must use the demo's own MA,
+    and no config may pull in the server's environment variables (they hold the demo's secrets)."""
     if not on():
         return
     if method == "database":
         raise HTTPException(403, "The demo can't connect to external databases. Run OneRecon locally to try "
                                  "database sources.")
-    if method == "api" and not str(config.get("url", "")).startswith(MA_PREFIX):
+    if _uses_env(config):
+        raise HTTPException(403, "The demo doesn't allow ${...} environment variables in source settings.")
+    if method == "api" and not _ma_only(str(config.get("url", ""))):
         raise HTTPException(403, f"In the demo, API sources must use the built-in endpoint, for example "
-                                 f"{MA_PREFIX}ma/transactions?period=202608.")
+                                 f"{MA_PATH}transactions?period=202608.")
 
 
 def check_outbound(methods: list[dict]) -> None:
-    if on() and any((m.get("type") or "").lower() == "api" and m.get("target") for m in methods or []):
-        raise HTTPException(403, "The demo can't call external webhooks. The API delivery still works as a pull "
-                                 "endpoint; leave the webhook URL empty.")
+    if not on():
+        return
+    for m in methods or []:
+        kind = (m.get("type") or "").lower()
+        if kind == "api" and m.get("target"):
+            raise HTTPException(403, "The demo can't call external webhooks. The API delivery still works as a "
+                                     "pull endpoint; leave the webhook URL empty.")
+        if kind == "database" and m.get("target"):
+            raise HTTPException(403, "The demo can't write to external databases. Leave the database target empty "
+                                     "to use the built-in one.")
+        if _uses_env(m):
+            raise HTTPException(403, "The demo doesn't allow ${...} environment variables in delivery settings.")
 
 
 def config_payload() -> dict:

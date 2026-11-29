@@ -93,6 +93,39 @@ def test_external_connections_blocked(client, inv, demo_on):
     assert r.status_code == 403 and "/api/demo/" in r.json()["detail"]
 
 
+@pytest.mark.parametrize("config", [
+    {"url": "/api/demo/reset"},                                                  # nightly reset endpoint
+    {"url": "/api/demo/ma/../reset"},                                            # dot segments
+    {"url": "/api/demo/ma/transactions", "headers": {"Authorization": "Bearer ${CRON_SECRET}"}},
+    {"url": "/api/demo/ma/transactions?period=${ONERECON_DATABASE_URL}"},        # secret into an echoed param
+    {"url": "/api/demo/ma/transactions", "params": {"period": "${ONERECON_SECRET_KEY}"}},
+])
+def test_demo_api_source_only_reaches_ma_without_env_vars(client, inv, demo_on, config):
+    wid = _wf(client, inv, "Demo api " + str(abs(hash(str(config))))[:6])
+    r = client.post(f"/api/workflows/{wid}/sources", json={"name": "MA", "method": "api", "config": config}, headers=inv)
+    assert r.status_code == 403, r.text
+    ok = client.post(f"/api/workflows/{wid}/sources", json={"name": "MA2", "method": "api", "config": {
+        "url": "/api/demo/ma/transactions?period=202608", "data_path": "data"}}, headers=inv)
+    assert ok.status_code == 201, ok.text
+    bad = client.patch(f"/api/sources/{ok.json()['id']}", json={"config": config}, headers=inv)
+    assert bad.status_code == 403, bad.text
+
+
+@pytest.mark.parametrize("method", [
+    {"type": "database", "target": "postgresql://attacker.example.com/db"},
+    {"type": "database", "target": "${ONERECON_DATABASE_URL}"},
+    {"type": "api", "target": "${ONERECON_SUPABASE_URL}"},
+])
+def test_demo_outbound_targets_blocked(client, inv, demo_on, method):
+    wid = _wf(client, inv, "Demo out " + str(abs(hash(str(method))))[:6])
+    r = client.patch(f"/api/workflows/{wid}", json={"outbound": {"methods": [method]}}, headers=inv)
+    assert r.status_code == 403, r.text
+    ok = client.patch(f"/api/workflows/{wid}", json={"outbound": {"methods": [{"type": "database"},
+                                                                              {"type": "email", "target": "a@example.com"}]}},
+                      headers=inv)
+    assert ok.status_code == 200, ok.text
+
+
 def test_runs_inline_in_demo_mode(monkeypatch, demo_on):
     import app.runner as runner
     called = []
