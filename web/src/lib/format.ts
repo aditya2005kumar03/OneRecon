@@ -91,3 +91,9 @@ export function isNonZeroMoney(v: string | number | null | undefined): boolean {
   if (empty(v)) return false;
   return !/^[+-]?0*\.?0*$/.test(String(v).trim());
 }
+
+/** "1 error", "3 errors", "0 warnings". */
+export function plural(n: number | null | undefined, one: string, many = `${one}s`): string {
+  const v = Number(n ?? 0);
+  return `${formatNumber(v)} ${v === 1 ? one : many}`;
+}
