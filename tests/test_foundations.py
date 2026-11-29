@@ -113,7 +113,7 @@ def test_supabase_store_write_through_and_restore(tmp_path, monkeypatch):
     objects, buckets, seen_auth = {}, set(), set()
 
     def handler(req: httpx.Request):
-        seen_auth.add(req.headers.get("authorization"))
+        seen_auth.add((req.headers.get("apikey"), req.headers.get("authorization")))
         path = req.url.path
         if path == "/storage/v1/bucket" and req.method == "POST":
             bid = json.loads(req.content)["id"]
@@ -146,7 +146,7 @@ def test_supabase_store_write_through_and_restore(tmp_path, monkeypatch):
         assert back.equals(df.astype(object)) and Path(path).exists()
         store._ready = False
         save_dataset(df, 999, 2)  # bucket already exists -> tolerated
-        assert seen_auth == {"Bearer sb_secret_x"}
+        assert seen_auth == {("sb_secret_x", None)}  # new secret keys never go in the Bearer header
         assert object_store.ensure_local(get_settings().data_dir / "datasets" / "nope.parquet").endswith("nope.parquet")
         with pytest.raises(object_store.StorageError):
             object_store.key_for(tmp_path / "outside.csv")

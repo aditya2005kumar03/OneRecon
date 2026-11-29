@@ -103,7 +103,8 @@ def migrate() -> None:
     """Bring the schema to the latest Alembic revision."""
     from alembic import command
     from app import models  # noqa: F401  (register models)
-    engine = get_engine()
+    mig_url = get_settings().migration_database_url
+    engine = _make_engine(mig_url) if mig_url else get_engine()
     insp = inspect(engine)
     tables = set(insp.get_table_names())
     if tables and "alembic_version" not in tables and "workflows" in tables:
@@ -114,6 +115,8 @@ def migrate() -> None:
     with engine.begin() as conn:
         cfg.attributes["connection"] = conn
         command.upgrade(cfg, "head")
+    if mig_url:
+        engine.dispose()
     log.info("Database schema is at the latest migration")
 
 

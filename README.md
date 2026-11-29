@@ -237,10 +237,12 @@ therefore exact: `0.1 + 0.2 == 0.3`, and summing 100,000 × 0.10 gives exactly 1
 export ONERECON_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/onerecon
 uvicorn app.main:app            # migrates to head on start-up
 
-# Supabase: the app connects through the transaction pooler (port 6543); OneRecon detects it and uses
-# NullPool without prepared statements. Migrations need a direct / session connection (port 5432).
-export ONERECON_DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres'
-export ONERECON_MIGRATION_DATABASE_URL='postgresql://postgres:<password>@db.<ref>.supabase.co:5432/postgres'
+# Supabase (copy the strings from the dashboard's Connect button; the pooler host name varies by region).
+# The app uses the transaction pooler (port 6543); OneRecon detects it and uses NullPool without prepared
+# statements. Migrations use the session pooler (same host, port 5432): it works over IPv4, whereas the direct
+# db.<ref>.supabase.co host is IPv6-only on the free plan.
+export ONERECON_DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-<region>.pooler.supabase.com:6543/postgres'
+export ONERECON_MIGRATION_DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-<region>.pooler.supabase.com:5432/postgres'
 alembic upgrade head            # or apply migrations/sql/postgres_upgrade_head.sql in the SQL editor
 export ONERECON_AUTO_MIGRATE=false
 ```
@@ -251,7 +253,7 @@ write. Check it in the dashboard's Security Advisor. With RLS on and no policies
 expected and intended.
 
 **Object storage.** Set `ONERECON_STORAGE_BACKEND=supabase`, `ONERECON_SUPABASE_URL` and `ONERECON_SUPABASE_SERVICE_KEY`
-(the secret / service-role key, server-side only). Every upload, dataset, mapping file and report is written to disk and
+(a secret key `sb_secret_…` from Settings → API Keys, server-side only). Every upload, dataset, mapping file and report is written to disk and
 pushed to the private bucket `ONERECON_STORAGE_BUCKET` (default `onerecon`, created on first use). Any file missing locally is
 fetched back on demand, so containers can be stateless.
 

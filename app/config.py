@@ -22,6 +22,8 @@ class Settings(BaseSettings):
 
     secret_key: str = ""
     database_url: str = "sqlite:///./var/onerecon.db"
+    # Direct / session-mode connection used for schema migrations (Supabase: session pooler, port 5432)
+    migration_database_url: str = ""
     db_pool_mode: str = "auto"  # auto | null (external pooler e.g. Supabase :6543) | queue
     auto_migrate: bool = True
     money_decimals: int = 4  # amounts are reconciled exactly as integers of 10^-4 units

@@ -7,7 +7,7 @@ missing locally (fresh container, second instance, wiped disk) is pulled back on
 use. Keys are paths relative to the data dir, e.g. ``datasets/source_3_load_2.parquet``,
 so DB rows keep storing the same local path in both modes.
 
-Uses the Storage REST API with the service-role (secret) key, server-side only; the key
+Uses the Storage REST API with a secret key (sb_secret_..., or the legacy service_role JWT), server-side only; the key
 bypasses Storage RLS, so it must never reach the browser. The bucket is created private
 on first use.
 """
@@ -53,7 +53,11 @@ class SupabaseStore:
         self.base = url.rstrip("/") + "/storage/v1"
         self.bucket = bucket
         self.client = client or httpx.Client(timeout=60)
-        self.headers = {"Authorization": f"Bearer {key}", "apikey": key}
+        # New-style secret keys (sb_secret_...) go on the apikey header only; the gateway rejects them as a
+        # Bearer token. Legacy JWT service_role keys (eyJ...) are also sent as Bearer.
+        self.headers = {"apikey": key}
+        if key.startswith("eyJ"):
+            self.headers["Authorization"] = f"Bearer {key}"
         self._ready = False
         self._lock = threading.Lock()
 
