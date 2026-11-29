@@ -176,3 +176,20 @@ def test_matching_settings_validated_and_saved(client, inv):
     assert ok.status_code == 200
     m = ok.json()["config"]["matching"]
     assert m["rule_pass"] is False and m["auto_match_threshold"] == 0.995 and m["suggest_threshold"] == 0.8
+
+
+def test_link_does_not_close_a_break_that_also_concerns_another_system(client, inv, appr, first_run):
+    # The GL record is missing in FA *and* MA. Approving the FA link must not close the break, because the
+    # MA side is still a genuine break.
+    from app.db import session_scope
+    from app.models import Break
+    b = _suggested(client, inv, first_run["id"], "source")[0]
+    anchor_key = b["suggested_match"]["candidate_key"]
+    with session_scope() as db:
+        m = db.query(Break).filter(Break.run_id == first_run["id"], Break.key == anchor_key,
+                                   Break.category == "MISSING_RECORD").one()
+        m.deviating_source, mid = "MA, FA", m.id
+        db.commit()
+    assert client.post(f"/api/breaks/{b['id']}/accept-match", json={}, headers=inv).status_code == 200
+    assert client.post(f"/api/breaks/{b['id']}/decision", json={"decision": "approve"}, headers=appr).json()["status"] == "APPROVED"
+    assert client.get(f"/api/breaks/{mid}", headers=inv).json()["status"] == "OPEN"

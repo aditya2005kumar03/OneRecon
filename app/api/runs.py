@@ -295,6 +295,8 @@ def _apply_link(db: Session, b: Break, user: User) -> None:
                                             Break.level == "transaction", Break.status.in_(ACTIONABLE))):
         if p.category not in ("MISSING_RECORD", "UNEXPECTED_RECORD", "DUPLICATE_RECORD", "KEY_MISMATCH", "DATA_QUALITY"):
             continue
+        if p.deviating_source != link["source"]:
+            continue  # the break also concerns another system (e.g. "Missing in MA, FA"): that part is still open
         p.status = "LINKED"
         audit.record(db, user, "break_linked", "break", p.id, p.workflow_id,
                      {"code": p.code, "linked_to": b.code, "link": link}, commit=False)
