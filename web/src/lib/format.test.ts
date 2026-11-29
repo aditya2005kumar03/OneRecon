@@ -44,5 +44,7 @@ describe("other formatters", () => {
   it("humanizes enum labels", () => {
     expect(humanize("AMOUNT_MISMATCH")).toBe("Amount mismatch");
     expect(humanize("review_required")).toBe("Review required");
+    expect(humanize("ai_accepted")).toBe("AI accepted");
+    expect(humanize("ai")).toBe("AI");
   });
 });

@@ -150,7 +150,7 @@ function Editor({ wf, panels, saved }: { wf: WorkflowDetail; panels: FieldPanel[
             <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Find a field" className="w-56 pl-8" aria-label="Find a field" />
           </div>
         </div>
-        <p className="px-5 text-[13px] text-muted">
+        <p className="px-5 pb-4 text-[13px] text-muted">
           Drag from a field's edge to a field in another source to link them, or click one field then the other.
           Drag a field up or down to line it up with a row. Hover a field to see its type and most common values.
         </p>

@@ -11,7 +11,7 @@ export function Field({ label, hint, error, children, className }: {
     <div className={cn("flex flex-col gap-1.5", className)}>
       <label htmlFor={id} className="text-[13px] font-medium text-fg">{label}</label>
       {cloneElement(children, { id, "aria-describedby": hintId, "aria-invalid": error ? true : undefined })}
-      {(hint || error) && <p id={hintId} className={cn("text-xs", error ? "text-crimson" : "text-muted")}>{error || hint}</p>}
+      {(hint || error) && <p id={hintId} role={error ? "alert" : undefined} className={cn("text-xs", error ? "text-crimson" : "text-muted")}>{error || hint}</p>}
     </div>
   );
 }

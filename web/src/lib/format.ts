@@ -83,7 +83,8 @@ export function formatRelative(v: string | null | undefined, now = Date.now()): 
 }
 
 export function humanize(label: string | null | undefined): string {
-  const s = String(label ?? "").replaceAll("_", " ").trim().toLowerCase();
+  const s = String(label ?? "").replaceAll("_", " ").trim().toLowerCase()
+    .replace(/\b(ai|api|mq|fx|csv|pdf|id)\b/g, (w) => w.toUpperCase());
   return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 

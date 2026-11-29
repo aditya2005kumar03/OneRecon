@@ -64,7 +64,7 @@ export function AppShell() {
               <div className="text-[13px] font-medium">{user.full_name || user.username}</div>
               <div className="text-xs text-muted">{user.role === "approver" ? "Approver (checker)" : "Investigator (maker)"}</div>
             </div>
-            <div className="grid size-8 place-items-center rounded-full bg-navy text-[13px] font-semibold text-navy-fg" aria-hidden>
+            <div className="grid size-8 place-items-center rounded-full bg-navy text-[13px] font-semibold text-navy-fg ring-1 ring-line-strong" aria-hidden>
               {(user.username[0] ?? "?").toUpperCase()}
             </div>
             <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut /></Button>

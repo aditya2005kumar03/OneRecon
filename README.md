@@ -32,7 +32,10 @@ cp .env.example .env                 # Windows: copy .env.example .env
 # 4. start the MA REST APIs from the dataset (june :5001, july :5002, august :5003)
 python scripts/run_ma_servers.py --dataset datasets/OneRecon_DataSet
 
-# 5. start OneRecon (new terminal)
+# 5. build the React UI once (needs Node.js LTS; see section 9)
+cd web && npm install && npm run build && cd ..
+
+# 6. start OneRecon (new terminal)
 uvicorn app.main:app --port 8000
 #   open http://127.0.0.1:8000 and sign in as approver1 / investigator1
 ```
@@ -109,7 +112,7 @@ flowchart LR
 
 | Layer | Technology | Where |
 |---|---|---|
-| UI | Vanilla JS ES modules, SVG charts/graphs, no build step | `frontend/` |
+| UI | React 19 + TypeScript (Vite), TanStack Query and Table, React Router, Tailwind with Radix-based components, Recharts, React Flow, dnd-kit | `web/` (classic vanilla UI kept at `/classic` in `frontend/`) |
 | API | FastAPI, JWT bearer auth, role checks | `app/api/` |
 | Persistence | SQLAlchemy 2 + Alembic migrations; PostgreSQL / Supabase (SQLite for local dev); JSONB on Postgres; money as `NUMERIC(24,6)` | `app/models.py`, `app/db.py`, `migrations/` |
 | Files | Parquet datasets, uploads, reports on local disk, mirrored to a private Supabase Storage bucket when enabled | `storage.py`, `object_store.py` |
@@ -204,7 +207,8 @@ app/
   services/          ingestion, profiling, validation, rules_engine, nlp, mapping_engine, recon_engine,
                      rca, scoring, predictive, lineage, reporting, outbound, notify, ticketing, copilot,
                      llm, masking, storage, object_store, money, fingerprints, pipeline
-frontend/            index.html, css/, js/ (api.js, ui.js, app.js, views/*)
+web/                 React app: src/ (lib, components, features/*), e2e/ (headless-Chrome checks)
+frontend/            classic vanilla UI, served at /classic
 scripts/             run_ma_servers.py, seed_demo.py, create_user.py
 sample_data/         business_rules.txt (default rules), fx_rates.csv, client_type_mapping.csv
 migrations/          Alembic env, versions/, sql/postgres_upgrade_head.sql (offline SQL for Supabase)
@@ -261,3 +265,42 @@ fetched back on demand, so containers can be stateless.
 
 **New schema change:** edit `app/models.py`, then `alembic revision --autogenerate -m "what changed"`, review it, then
 `alembic upgrade head`. The template appends the Supabase lock-down automatically.
+
+## 9. The React UI (Phase 2)
+
+The UI in `web/` is a Vite + React + TypeScript single-page app. FastAPI serves its build (`web/dist`) at
+`http://127.0.0.1:8000`; any non-API path returns the app, so deep links and refresh work. The previous UI is still
+available at `/classic`.
+
+```bash
+cd web
+npm install          # once
+npm run dev          # live-reloading app on http://localhost:5173, forwarding /api to the backend on :8000
+npm test             # unit and component tests (Vitest)
+npm run typecheck
+npm run build        # writes web/dist, which uvicorn serves at :8000 (restart uvicorn the first time)
+```
+
+| Layer | Choice | Why |
+|---|---|---|
+| Data | TanStack Query (`src/hooks/queries.ts`) | caching, polling while runs and loads are in progress, refetch after every action |
+| Tables | TanStack Table (`features/breaks/BreakTable.tsx`) | row selection and bulk actions over server-side filtering and paging |
+| Mapping canvas | React Flow (`features/mapping/MappingCanvas.tsx`) | drag from a field's edge to link, drag fields to line rows up, coloured arrows per match status |
+| Group ordering | dnd-kit (`features/mapping/GroupTable.tsx`) | keyboard-accessible drag-and-drop for reordering mapped groups |
+| Mapping logic | pure functions (`features/mapping/model.ts`) | undo is a stack of snapshots; tested without a browser |
+| Money | decimal strings (`src/lib/format.ts`) | amounts are rounded and grouped as text, never passed through floating point |
+| Styling | Tailwind 4 with CSS-variable tokens (`src/index.css`) | one palette, light and dark themes, WCAG AA contrast |
+
+**Palette.** Navy for structure, teal for actions and "reconciled", crimson only for critical items and
+destructive actions, amber for high priority, gold as a small accent for learned or carried-forward justifications.
+Light is the default theme; the moon icon switches to dark and the choice is remembered.
+
+**End-to-end check.** With the seeded data and both servers running, `python web/e2e/check.py` drives headless
+Chrome through 20 steps in both roles: sign-in and deep links, maker-checker (submit, override, bulk, approve,
+reject with and without a comment), creating a workflow with file uploads, validation go-ahead, AI mapping and save,
+rules, users, audit verification, copilot and the dark theme. It fails on any browser error and saves screenshots
+to `web/e2e/shots/`.
+
+**Going public later.** Every request goes through `src/lib/api.ts`, whose base URL is `VITE_API_BASE`
+(same origin by default), so hosting the UI separately (for example on Vercel) only needs that variable plus CORS
+on the backend.

@@ -152,11 +152,13 @@ function Canvas({ panels, mapping, meta, needsFile, search, onLink, onSwap }: Ca
   }, [onLink]);
 
   const height = TOP + Math.max(...slots.map((s) => s.length)) * ROW_H + 24;
+  const width = panels.length * (COL_W + GAP) - GAP + 24;
   return (
-    <div style={{ height }} className="w-full">
+    <div className="w-full overflow-x-auto scrollbar-thin">
+    <div style={{ height, width }}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onConnect={onConnect}
-        connectionMode={ConnectionMode.Loose} fitView fitViewOptions={{ padding: 0.04, maxZoom: 1 }} minZoom={0.4} maxZoom={1.5}
+        connectionMode={ConnectionMode.Loose} defaultViewport={{ x: 12, y: 0, zoom: 1 }} minZoom={1} maxZoom={1}
         zoomOnScroll={false} panOnScroll={false} panOnDrag={false} zoomOnDoubleClick={false} preventScrolling={false}
         nodesFocusable edgesFocusable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }}
         onNodeClick={(_, n) => {
@@ -176,6 +178,7 @@ function Canvas({ panels, mapping, meta, needsFile, search, onLink, onSwap }: Ca
         connectionLineStyle={{ stroke: "var(--indigo)", strokeWidth: 2, strokeDasharray: "4 3" }}
       >
       </ReactFlow>
+    </div>
     </div>
   );
 }
