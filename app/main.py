@@ -36,19 +36,27 @@ def bootstrap() -> None:
             for r in rules:
                 db.add(BusinessRule(code=r.code, field=r.field, rule_type=r.rule_type, param=r.param, message=r.message))
             log.info("Loaded %d default business rules", len(rules))
-        if not db.scalar(select(func.count()).select_from(User)):
-            created = []
-            for uname, pwd, role in ((s.bootstrap_approver, s.bootstrap_approver_password, ROLE_APPROVER),
-                                     (s.bootstrap_investigator, s.bootstrap_investigator_password, ROLE_INVESTIGATOR)):
-                if uname and pwd:
-                    db.add(User(username=uname, full_name=uname, role=role, password_hash=hash_password(pwd)))
-                    created.append(uname)
-            if created:
-                db.flush()
-                audit.record(db, None, "users_bootstrapped", "user", ",".join(created), commit=False)
-                log.info("Bootstrapped users: %s", ", ".join(created))
-            else:
-                log.warning("No users exist. Create one with: python scripts/create_user.py <username> <role>")
+        # Each configured bootstrap account is created if it does not exist yet (never overwritten), so a
+        # password added to .env after the first start still takes effect on the next start.
+        created = []
+        for uname, pwd, role in ((s.bootstrap_approver, s.bootstrap_approver_password, ROLE_APPROVER),
+                                 (s.bootstrap_investigator, s.bootstrap_investigator_password, ROLE_INVESTIGATOR)):
+            if not uname or db.scalar(select(User).where(User.username == uname)):
+                continue
+            if not pwd:
+                log.warning("Bootstrap user %s not created: its password is empty in the environment/.env", uname)
+                continue
+            if len(pwd) < 8:
+                log.warning("Bootstrap user %s not created: password must be at least 8 characters", uname)
+                continue
+            db.add(User(username=uname, full_name=uname, role=role, password_hash=hash_password(pwd)))
+            created.append(uname)
+        if created:
+            db.flush()
+            audit.record(db, None, "users_bootstrapped", "user", ",".join(created), commit=False)
+            log.info("Bootstrapped users: %s", ", ".join(created))
+        elif not db.scalar(select(func.count()).select_from(User)):
+            log.warning("No users exist. Create one with: python scripts/create_user.py <username> <role>")
 
 
 @asynccontextmanager
