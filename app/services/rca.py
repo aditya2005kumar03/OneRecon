@@ -20,7 +20,7 @@ from app.services import recon_engine as R
 
 RESOLUTION_CATEGORIES = [
     "Interface / feed failure", "Timing / cut-off", "Duplicate posting", "Manual adjustment",
-    "Mapping / static data", "FX / rounding", "Sign convention", "Keying error", "Data quality",
+    "Mapping / static data", "FX / rounding", "Sign convention", "Keying error", "Key mismatch", "Data quality",
     "Accepted difference (within policy)", "Other",
 ]
 

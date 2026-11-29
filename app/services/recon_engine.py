@@ -69,6 +69,8 @@ class ReconSettings:
     include_mapping_attributes: bool = True
     case_insensitive: bool = True
     period: str | None = None
+    matching: dict = field(default_factory=dict)  # workflow "matching" block (app/services/matching.py)
+    learned_links: dict = field(default_factory=dict)  # source id -> {source key: anchor key}
 
 
 @dataclass
@@ -76,6 +78,7 @@ class ReconResult:
     breaks: list[dict]
     stats: dict
     canonical: dict[str, pd.DataFrame]
+    matching: dict | None = None  # {"stats", "matches", "suggestions"} with source names
 
 
 # ------------------------------------------------------------------ canonicalisation
@@ -278,7 +281,8 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
             "difference_pct": difference_pct, "account": account, "dimension": dimension, "currency": currency,
         })
 
-    stats: dict = {"sources": {}, "anchor": anchor.name, "settings": settings.__dict__.copy()}
+    stats: dict = {"sources": {}, "anchor": anchor.name,
+                   "settings": {k: v for k, v in settings.__dict__.items() if k != "learned_links"}}
     for s in sources:
         f = canon[s.id]
         st = {"records": int(len(f))}
@@ -289,9 +293,12 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
 
     # ============================================================== transactional
     key_stats = {}
+    matching_out = None
     if key_groups:
         wide_parts = []
         dedup: dict[str, pd.DataFrame] = {}
+        held_null: dict[str, pd.DataFrame] = {}
+        key_label = "+".join(names[k] for k in key_groups)
         for s in sources:
             f = canon[s.id]
             if not all(k in f.columns for k in key_groups):
@@ -299,26 +306,39 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
             key = f[key_groups[0]].astype(object)
             for k in key_groups[1:]:
                 key = key.astype(str) + "|" + f[k].astype(str)
-            f = f.assign(_key=key.values)
-            nullkey = f["_key"].isna()
-            for i in np.flatnonzero(nullkey.values):
-                add("transaction", DATA_QUALITY, "Null match key", f"{s.name}#row{int(f.iloc[i]['_row'])}",
-                    "+".join(names[k] for k in key_groups), [s.name], s.name, {s.name: _rec(f, i, groups, names)},
-                    {s.name: int(f.iloc[i]["_row"])}, {"reason": "match key is empty"})
-            f = f[~nullkey]
+            nullkey = key.isna() | key.astype(str).str.strip().isin(["", "nan", "None"])
+            f = f.assign(_key=key.where(~nullkey, np.nan).values)
+            held_null[s.id] = f[nullkey.values]  # reported after key resolution (a match may fill the key)
+            f = f[~nullkey.values]
             dup = f["_key"].duplicated(keep="first")
             for i in np.flatnonzero(dup.values):
                 k = f.iloc[i]["_key"]
                 first_i = int(np.flatnonzero((f["_key"] == k).values)[0])
-                add("transaction", DUPLICATE_KEY, f"Duplicate key in {s.name}", k, "+".join(names[x] for x in key_groups),
+                add("transaction", DUPLICATE_KEY, f"Duplicate key in {s.name}", k, key_label,
                     [s.name], s.name, {s.name: _rec(f, i, groups, names), f"{s.name} (first)": _rec(f, first_i, groups, names)},
                     {s.name: int(f.iloc[i]["_row"])}, {"first_row": int(f.iloc[first_i]["_row"])},
                     impact=float(f.iloc[i][amount_groups[0]]) if amount_groups and amount_groups[0] in f.columns else 0.0,
                     account=account_of(s.id, int(f.iloc[i]["_row"])))
             f = f[~dup]
             dedup[s.id] = f
-            part = f.set_index("_key")
-            wide_parts.append(part.add_prefix(f"{s.id}::"))
+
+        # ---- multi-pass key resolution (app/services/matching.py): re-key records whose key is broken
+        if anchor.id in dedup and len(dedup) >= 2:
+            matching_out = _resolve(anchor, sources, dedup, held_null, groups, names, kinds, primary_dim,
+                                    amount_groups, date_group, currency_group, settings, tol_abs)
+            stats["matching"] = matching_out["stats"]
+
+        for s in sources:
+            if s.id not in held_null:
+                continue
+            f = held_null[s.id]
+            for i in range(len(f)):
+                add("transaction", DATA_QUALITY, "Null match key", f"{s.name}#row{int(f.iloc[i]['_row'])}",
+                    key_label, [s.name], s.name, {s.name: _rec(f, i, groups, names)},
+                    {s.name: int(f.iloc[i]["_row"])}, {"reason": "match key is empty"})
+        for s in sources:
+            if s.id in dedup:
+                wide_parts.append(dedup[s.id].set_index("_key").add_prefix(f"{s.id}::"))
         wide = pd.concat(wide_parts, axis=1, join="outer")
         present = pd.DataFrame({s.id: wide[f"{s.id}::_row"].notna() for s in sources if s.id in dedup})
         sids = list(present.columns)
@@ -403,6 +423,9 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
                             b["evidence"]["candidate_key"] = c["key"]
                             c["evidence"]["candidate_key"] = b["key"]
                             break
+
+        if matching_out and matching_out["suggestions"]:
+            _attach_suggestions(breaks, matching_out["suggestions"])
 
         # ---- matched comparisons
         cmp_idx = present.index[n_present >= 2]
@@ -649,7 +672,7 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
             if s:
                 by_src[s] = by_src.get(s, 0) + 1
     stats["breaks"] = {"total": len(breaks), "by_category": by_cat, "by_source": by_src, "by_level": by_level}
-    return ReconResult(breaks=breaks, stats=stats, canonical=canon)
+    return ReconResult(breaks=breaks, stats=stats, canonical=canon, matching=matching_out)
 
 
 def _contributions(breaks: list[dict], source_name: str, account) -> dict:
@@ -685,3 +708,90 @@ def _contributions(breaks: list[dict], source_name: str, account) -> dict:
         items.append({"key": b["key"], "category": b["category"], "sub_category": b["sub_category"],
                       "impact": units_to_float(impact)})
     return {"total": units_to_float(total), "total_units": total, "items": items[:50], "count": len(items)}
+
+
+# ------------------------------------------------------------------ multi-pass key resolution glue
+
+def _group_named(groups: list[dict], *words: str) -> str | None:
+    for g in groups:
+        n = g["name"].lower()
+        if any(w in n for w in words):
+            return g["id"]
+    return None
+
+
+def _resolve(anchor: ReconSource, sources: list[ReconSource], dedup: dict, held_null: dict, groups, names, kinds,
+             primary_dim, amount_groups, date_group, currency_group, settings: ReconSettings, tol_abs) -> dict:
+    """Run app.services.matching.resolve_keys and rewrite dedup / held_null in place through its key maps."""
+    from app.services.matching import MatchConfig, MatchFields, resolve_keys
+    cfg = MatchConfig.from_workflow(settings.matching, amount_abs_tol_units=tol_abs)
+    country = _group_named(groups, "country", "cty")
+    desc = _group_named(groups, "desc", "narrative", "memo")
+    text_ok = lambda gid: gid if gid and kinds.get(gid) == "text" else None  # noqa: E731
+    fields = MatchFields(account="_acct" if primary_dim else None,
+                         amount=amount_groups[0] if amount_groups else None, date=date_group,
+                         currency=currency_group, country=text_ok(country), description=text_ok(desc))
+    cols = [c for c in (fields.amount, fields.date, fields.currency, fields.country, fields.description) if c]
+    frames = {}
+    for sid, f in dedup.items():
+        both = pd.concat([f, held_null.get(sid, f.iloc[:0])], ignore_index=True)
+        fr = both[["_key", "_row"] + [c for c in cols if c in both.columns]].copy()
+        if primary_dim:
+            canon_col = f"{primary_dim}__canon"
+            acct = both[canon_col] if canon_col in both.columns else both.get(primary_dim)
+            if acct is not None and sid == anchor.id and primary_dim in both.columns:
+                acct = acct.where(acct.notna(), both[primary_dim])  # the anchor's own account is authoritative
+            fr["_acct"] = acct.values if acct is not None else None
+        frames[sid] = fr
+    res = resolve_keys(anchor.id, frames, fields, cfg, settings.learned_links)
+    for sid, kmap in res.key_maps.items():
+        if not kmap:
+            continue
+        f = dedup[sid]
+        dedup[sid] = f.assign(_key=f["_key"].map(lambda k: kmap.get(k, k)).values)
+        nulls = held_null.get(sid)
+        if nulls is not None and len(nulls):
+            rk = ("#row" + nulls["_row"].astype(int).astype(str)).map(kmap)
+            got = rk.notna().values
+            if got.any():
+                dedup[sid] = pd.concat([dedup[sid], nulls[got].assign(_key=rk[got].values)])
+                held_null[sid] = nulls[~got]
+    by_id = {s.id: s.name for s in sources}
+    return {
+        "stats": {"anchor": anchor.name, "config": cfg.as_settings(),
+                  "sources": {by_id[sid]: st for sid, st in res.stats.items()},
+                  "matched": len(res.matches), "suggested": len(res.suggestions)},
+        "matches": [{"source": by_id[m.source], "source_key": m.source_key, "anchor_key": m.anchor_key,
+                     "pass": m.pass_, "score": m.score, "explanation": m.explanation} for m in res.matches],
+        "suggestions": [{"source": by_id[x.source], "source_key": x.source_key, "anchor_key": x.anchor_key,
+                         "probability": x.probability, "fields": x.fields} for x in res.suggestions],
+    }
+
+
+def _attach_suggestions(breaks: list[dict], suggestions: list[dict]) -> None:
+    """Put each suggestion on both sides' breaks: the anchor record's MISSING break and the source record's
+    UNEXPECTED / DUPLICATE / KEY_MISMATCH / null-key break. The highest probability wins if several apply."""
+    side_a: dict[str, list[dict]] = {}
+    side_s: dict[str, list[dict]] = {}
+    for b in breaks:
+        if b["level"] != "transaction":
+            continue
+        if b["category"] == MISSING_RECORD:
+            side_a.setdefault(str(b["key"]), []).append(b)
+        elif b["category"] in (UNEXPECTED_RECORD, DUPLICATE_RECORD, KEY_MISMATCH, DATA_QUALITY):
+            side_s.setdefault(str(b["key"]), []).append(b)
+
+    def put(b, sug):
+        cur = b["evidence"].get("suggested_match")
+        if cur is None or sug["probability"] > cur["probability"]:
+            b["evidence"]["suggested_match"] = sug
+
+    for x in suggestions:
+        common = {"source": x["source"], "probability": x["probability"], "fields": x["fields"]}
+        for b in side_a.get(x["anchor_key"], []):
+            if x["source"] in str(b["deviating_source"]).split(", "):
+                put(b, {**common, "side": "anchor", "anchor_key": x["anchor_key"], "candidate_key": x["source_key"]})
+        skey = f"{x['source']}{x['source_key']}" if x["source_key"].startswith("#row") else x["source_key"]
+        for b in side_s.get(skey, []):
+            if b["deviating_source"] == x["source"] or x["source"] in b["sources"]:
+                put(b, {**common, "side": "source", "source_key": x["source_key"], "candidate_key": x["anchor_key"]})

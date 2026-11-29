@@ -124,6 +124,8 @@ def break_dict(b: Break, mask: bool = False, fields: set | None = None, full: bo
          "investigator_comment": b.investigator_comment, "ticket_ref": b.ticket_ref, "ticket_url": b.ticket_url,
          "carried_from": b.carried_from,
          "suggested_category": (b.ai_evidence or {}).get("suggested_category"),
+         "suggested_match": (b.ai_evidence or {}).get("suggested_match"),
+         "proposed_link": (b.ai_evidence or {}).get("proposed_link"),
          "learned": bool(b.learned_suggestion)}
     if full:
         d.update({"score_breakdown": b.score_breakdown, "ai_evidence": b.ai_evidence,

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.config import get_settings
-from app.models import (AuditLog, Break, BusinessRule, DataSource, IngestionLoad, MappingFile, Notification,
+from app.models import (AuditLog, Break, BusinessRule, DataSource, IngestionLoad, MappingFile, Match, MatchLink, Notification,
                         OutboundDelivery, ReconRun, User, Workflow, utcnow)
 from app.services import outbound as outbound_svc
 from app.services import predictive, rca, reporting, scoring
@@ -242,7 +242,22 @@ def _tolerances(wf: Workflow) -> ReconSettings:
         aggregate_abs_tolerance=float(t.get("aggregate_abs", 1.0)),
         extra_dimensions=list((wf.config or {}).get("extra_dimensions", [])),
         period=wf.period,
+        matching=dict((wf.config or {}).get("matching") or {}),
     )
+
+
+def learned_links(db: Session, wf: Workflow) -> dict[str, dict[str, str]]:
+    """Approved match links for this workflow: source id -> {source key: anchor key}."""
+    out: dict[str, dict[str, str]] = {}
+    for ln in db.scalars(select(MatchLink).where(MatchLink.workflow_id == wf.id).order_by(MatchLink.id)):
+        out.setdefault(str(ln.source_id), {})[ln.source_key] = ln.anchor_key
+    return out
+
+
+def _matching_settings_if_changed(wf: Workflow) -> dict | None:
+    from app.services.matching import MatchConfig
+    cfg = MatchConfig.from_workflow((wf.config or {}).get("matching"), amount_abs_tol_units=0)
+    return None if cfg.is_default() else cfg.as_settings()
 
 
 # ====================================================================== run
@@ -280,7 +295,9 @@ def execute_run(run_id: int) -> None:
             db.commit()
             fx_cfg = (wf.config or {}).get("fx") or {}
             fx = fx_cfg if fx_cfg.get("enabled") and fx_cfg.get("rates") else None
-            res = reconcile(rsrc, mapping, _tolerances(wf), mapping_frames(db, wf), fx)
+            rsettings = _tolerances(wf)
+            rsettings.learned_links = learned_links(db, wf)
+            res = reconcile(rsrc, mapping, rsettings, mapping_frames(db, wf), fx)
             result_breaks = res.breaks
             run.progress = "analysing breaks"
             db.commit()
@@ -334,6 +351,11 @@ def execute_run(run_id: int) -> None:
                     rules_violated=_rules_for(b), status=status, carried_from=prev.id if prev else None,
                     created_at=utcnow()))
             db.bulk_insert_mappings(Break, rows)
+            if res.matching and res.matching["matches"]:
+                db.bulk_insert_mappings(Match, [
+                    dict(run_id=run.id, source=m["source"], source_key=str(m["source_key"])[:128],
+                         anchor_key=str(m["anchor_key"])[:128], pass_=m["pass"], score=float(m["score"]),
+                         explanation=_jsonable(m["explanation"])) for m in res.matching["matches"]])
             run.progress = "reporting"
             stats = res.stats
             stats["priorities"] = dict(Counter(r["priority"] for r in rows if r["status"] == "OPEN"))
@@ -351,6 +373,8 @@ def execute_run(run_id: int) -> None:
                                "extra_dimensions": (wf.config or {}).get("extra_dimensions", []),
                                "fx": (wf.config or {}).get("fx") if fx else None,
                                "money_decimals": get_settings().money_decimals}
+            if _matching_settings_if_changed(wf):  # only when not the defaults: earlier fingerprints stay valid
+                result_settings["matching"] = _matching_settings_if_changed(wf)
             run.fingerprint = run_fingerprint(inputs, result_settings, mapping, mf_digests,
                                               [r["content_hash"] for r in rows])
             stats["reproducibility"] = {"run_fingerprint": run.fingerprint, "input_digests": inputs,

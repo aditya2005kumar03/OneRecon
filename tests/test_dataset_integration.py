@@ -72,3 +72,13 @@ def test_june_is_fully_reconciled():
     acct["mapping_file"] = {"id": 1, **bind_mapping_file(acct, jm, {str(v.id): v for v in vs})}
     res = reconcile([ReconSource(str(v.id), v.name, v.df, v.profile) for v in vs], m, ReconSettings(period="2026-06"), {"1": jm})
     assert res.breaks == [] and res.stats["transactional"]["pct_reconciled"] == 100.0
+
+
+def test_august_matches_baseline():
+    """Phase 3 anti-goal: the matching passes must not change real August (counts + every break's content)."""
+    import json
+    from tests.august_baseline import FIXTURE, august_reconcile, summarise
+    res = august_reconcile()
+    assert summarise(res) == json.loads(FIXTURE.read_text())
+    m = res.stats["matching"]["sources"]
+    assert all(s["learned"] == s["rule"] == s["probabilistic"] == s["suggested"] == 0 for s in m.values()), m

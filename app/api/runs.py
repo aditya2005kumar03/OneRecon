@@ -6,7 +6,7 @@ from collections import Counter
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -16,7 +16,7 @@ from app.services.object_store import ensure_local
 from app.api.common import break_dict, get_break, get_run, get_workflow, run_dict, workflow_fields
 from app.config import get_settings
 from app.db import get_db
-from app.models import (ROLE_APPROVER, ROLE_INVESTIGATOR, Break, Notification, OutboundDelivery, ReconRun, Ticket, User,
+from app.models import (ROLE_APPROVER, ROLE_INVESTIGATOR, Break, Match, MatchLink, Notification, OutboundDelivery, ReconRun, Ticket, User,
                         Workflow, utcnow)
 from app.security import get_current_user, require_approver, require_investigator
 from app.services import copilot, lineage, predictive, ticketing
@@ -39,12 +39,51 @@ def run_detail(rid: int, _: User = Depends(get_current_user), db: Session = Depe
     return d
 
 
+MATCH_COLUMNS = ["source", "source_key", "anchor_key", "pass", "score", "explanation"]
+
+
+def _match_dict(m: Match) -> dict:
+    return {"id": m.id, "source": m.source, "source_key": m.source_key, "anchor_key": m.anchor_key,
+            "pass": m.pass_, "score": m.score, "explanation": m.explanation}
+
+
+@router.get("/runs/{rid}/matches")
+def run_matches(rid: int, pass_: str | None = Query(None, alias="pass"), source: str | None = None,
+                offset: int = 0, limit: int = Query(200, le=20000),
+                _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Records matched by the fallback passes (learned / rule / probabilistic), plus the run's matching stats."""
+    r = get_run(db, rid)
+    base = select(Match).where(Match.run_id == r.id)
+    if pass_:
+        base = base.where(Match.pass_.in_(pass_.split(",")))
+    if source:
+        base = base.where(Match.source == source)
+    total = db.scalar(select(func.count()).select_from(base.subquery()))
+    items = db.scalars(base.order_by(Match.id).offset(offset).limit(limit))
+    return {"stats": (r.stats or {}).get("matching") or {}, "total": total, "offset": offset,
+            "items": [_match_dict(m) for m in items]}
+
+
+def _matches_csv(db: Session, r: ReconRun) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(MATCH_COLUMNS)
+    for m in db.scalars(select(Match).where(Match.run_id == r.id).order_by(Match.id)):
+        expl = "; ".join(f"{e.get('name')}: {e.get('level')}" for e in (m.explanation or []))
+        w.writerow([m.source, m.source_key, m.anchor_key, m.pass_, f"{m.score:.6f}", expl])
+    return buf.getvalue()
+
+
 @router.get("/runs/{rid}/report/{kind}")
 def download_report(rid: int, kind: str, regenerate: bool = False, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     r = get_run(db, rid)
+    if kind == "matches":
+        audit.record(db, user, "report_downloaded", "run", r.id, r.workflow_id, {"kind": kind})
+        return Response(_matches_csv(db, r), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="onerecon_run{r.id}_matches.csv"'})
     if kind not in ("pdf", "xlsx", "csv"):
-        raise HTTPException(400, "Report kind must be pdf, xlsx or csv")
+        raise HTTPException(400, "Report kind must be pdf, xlsx, csv or matches")
     if r.status in ("queued", "running"):
         raise HTTPException(409, "The run has not finished yet")
     path = getattr(r, f"report_{kind}")

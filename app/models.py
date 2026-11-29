@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import JSON as _JSON
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -235,6 +235,35 @@ class Break(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     __table_args__ = (Index("ix_breaks_run_status", "run_id", "status"),)
+
+
+class Match(Base):
+    """A record matched on something other than its key (Phase 3 multi-pass matching). Exact-key matches are
+    counted in run stats, not stored row by row."""
+    __tablename__ = "matches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("recon_runs.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(64))
+    source_key: Mapped[str] = mapped_column(String(128))
+    anchor_key: Mapped[str] = mapped_column(String(128))
+    pass_: Mapped[str] = mapped_column("pass", String(16))  # learned | rule | probabilistic
+    score: Mapped[float] = mapped_column(Float, default=1.0)
+    explanation: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class MatchLink(Base):
+    """An approved link: this source key is the same transaction as this anchor key. Reused as pass 1."""
+    __tablename__ = "match_links"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("data_sources.id", ondelete="CASCADE"))
+    source_key: Mapped[str] = mapped_column(String(128))
+    anchor_key: Mapped[str] = mapped_column(String(128))
+    approved_by: Mapped[str] = mapped_column(String(64))
+    approved_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (UniqueConstraint("workflow_id", "source_id", "source_key", name="uq_match_links_source_key"),)
 
 
 class AuditLog(Base):
