@@ -154,6 +154,9 @@ What we found before designing (see the conversation of 2026-11-29):
     records with an empty key. Empty-key records that get matched no longer
     raise a "null match key" data-quality break; their match record says how
     they were matched.
+  - S records that are content twins of a record already matched in S (today's
+    duplicate-posting detection) are kept out of passes 1 to 3. Otherwise a
+    duplicate posting could be "matched" and hidden.
 - **Pass 0, exact key.** As today.
 - **Pass 1, learned links.** These are approved links from earlier runs of this
   workflow, stored in a new `match_links` table with these columns:
