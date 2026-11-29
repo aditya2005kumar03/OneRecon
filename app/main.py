@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from app import audit
 from app.config import get_settings
-from app.db import create_all, init_engine, session_scope
+from app.db import init_engine, migrate, session_scope
 from app.logging_config import configure_logging
 from app.models import ROLE_APPROVER, ROLE_INVESTIGATOR, BusinessRule, User
 from app.security import hash_password
@@ -56,7 +56,8 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     configure_logging(s.log_level, s.logs_dir)
     init_engine(s.database_url)
-    create_all()
+    if s.auto_migrate:
+        migrate()
     bootstrap()
     log.info("OneRecon started (db=%s)", s.database_url.split("@")[-1])
     yield

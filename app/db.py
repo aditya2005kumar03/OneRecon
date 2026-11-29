@@ -1,17 +1,26 @@
-"""Database engine and session handling (SQLAlchemy 2.0).
+"""Database engine, sessions and schema migrations (SQLAlchemy 2.0 + Alembic).
 
-SQLite is the default; any SQLAlchemy URL (e.g. PostgreSQL) works via
-``ONERECON_DATABASE_URL``.
+* PostgreSQL (e.g. Supabase) is the target database; SQLite is supported for
+  quick local runs and tests.
+* The schema is managed by Alembic migrations (``migrations/``). On start-up the
+  app runs ``alembic upgrade head`` unless ``ONERECON_AUTO_MIGRATE=false``.
+* Supabase transaction pooler (port 6543) is detected and used with
+  ``NullPool`` so SQLAlchemy does not pool on top of the server-side pooler.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, pool
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
+
+log = logging.getLogger(__name__)
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class Base(DeclarativeBase):
@@ -22,10 +31,34 @@ _engine = None
 _SessionLocal: sessionmaker | None = None
 
 
+def normalise_url(url: str) -> str:
+    """Use the psycopg (v3) driver for plain postgres URLs (as copied from Supabase)."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+def uses_external_pooler(url: str) -> bool:
+    s = get_settings()
+    if s.db_pool_mode == "null":
+        return True
+    if s.db_pool_mode == "queue":
+        return False
+    return ":6543" in url or "pooler.supabase.com" in url
+
+
 def _make_engine(url: str):
-    kwargs = {"future": True}
+    url = normalise_url(url)
+    kwargs: dict = {"future": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+    elif uses_external_pooler(url):
+        kwargs["poolclass"] = pool.NullPool
+        # PgBouncer/Supavisor in transaction mode cannot keep server-side prepared statements
+        kwargs["connect_args"] = {"prepare_threshold": None}
+    else:
+        kwargs.update(pool_size=5, max_overflow=5, pool_pre_ping=True)
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
         @event.listens_for(engine, "connect")
@@ -41,9 +74,7 @@ def init_engine(url: str | None = None):
     """(Re)initialise the engine; used by the app factory and by tests."""
     global _engine, _SessionLocal
     url = url or get_settings().database_url
-    if url.startswith("sqlite:///./"):
-        # make relative sqlite paths land inside the data dir's parent reliably
-        from pathlib import Path
+    if url.startswith("sqlite:///") and not url.startswith("sqlite:////"):
         Path(url.replace("sqlite:///", "")).parent.mkdir(parents=True, exist_ok=True)
     _engine = _make_engine(url)
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
@@ -56,9 +87,39 @@ def get_engine():
     return _engine
 
 
-def create_all() -> None:
+def dialect() -> str:
+    return get_engine().dialect.name
+
+
+def alembic_config():
+    from alembic.config import Config
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    cfg.attributes["skip_logging"] = True
+    return cfg
+
+
+def migrate() -> None:
+    """Bring the schema to the latest Alembic revision."""
+    from alembic import command
     from app import models  # noqa: F401  (register models)
-    Base.metadata.create_all(get_engine())
+    engine = get_engine()
+    insp = inspect(engine)
+    tables = set(insp.get_table_names())
+    if tables and "alembic_version" not in tables and "workflows" in tables:
+        raise RuntimeError(
+            "This database was created by an older OneRecon build (before migrations). "
+            "Back it up and start from an empty database (e.g. delete var/onerecon.db and re-seed).")
+    cfg = alembic_config()
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, "head")
+    log.info("Database schema is at the latest migration")
+
+
+def create_all() -> None:
+    """Kept for backwards compatibility: migrations are the source of truth."""
+    migrate()
 
 
 def get_db() -> Iterator[Session]:

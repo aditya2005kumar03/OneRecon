@@ -1,4 +1,4 @@
-"""Test configuration: isolated data dir + SQLite DB per session, synchronous runs."""
+"""Test configuration: isolated data dir + DB per session (SQLite by default), synchronous runs."""
 import os
 import sys
 import tempfile
@@ -9,7 +9,8 @@ import pytest
 TMP = Path(tempfile.mkdtemp(prefix="onerecon_test_"))
 os.environ.update({
     "ONERECON_DATA_DIR": str(TMP),
-    "ONERECON_DATABASE_URL": f"sqlite:///{TMP / 'test.db'}",
+    # ONERECON_TEST_DATABASE_URL lets the same suite run against PostgreSQL (CI / Supabase parity).
+    "ONERECON_DATABASE_URL": os.environ.get("ONERECON_TEST_DATABASE_URL") or f"sqlite:///{TMP / 'test.db'}",
     "ONERECON_SECRET_KEY": "test-secret-key-0123456789-abcdefghijklmnop",
     "ONERECON_BOOTSTRAP_APPROVER": "appr",
     "ONERECON_BOOTSTRAP_APPROVER_PASSWORD": "approver-pass-1",

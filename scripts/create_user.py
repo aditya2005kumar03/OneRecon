@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sqlalchemy import select  # noqa: E402
 
 from app import audit  # noqa: E402
-from app.db import create_all, init_engine, session_scope  # noqa: E402
+from app.db import init_engine, migrate, session_scope  # noqa: E402
 from app.models import ROLES, User  # noqa: E402
 from app.security import hash_password  # noqa: E402
 
@@ -34,7 +34,7 @@ def main(argv=None) -> int:
         print("Password must be at least 8 characters", file=sys.stderr)
         return 2
     init_engine()
-    create_all()
+    migrate()
     with session_scope() as db:
         if db.scalar(select(User).where(User.username == a.username)):
             print(f"User {a.username} already exists", file=sys.stderr)

@@ -11,7 +11,7 @@ import json
 import logging
 import threading
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models import AuditLog, User, utcnow
@@ -35,6 +35,9 @@ def record(db: Session, user: User | str | None, action: str, entity_type: str =
     username = user.username if isinstance(user, User) else (user or "system")
     role = user.role if isinstance(user, User) else ("system" if not user else "")
     with _lock:
+        if db.get_bind().dialect.name == "postgresql":
+            # serialise chain appends across processes/workers (released at commit)
+            db.execute(text("SELECT pg_advisory_xact_lock(7316002)"))
         last = db.scalar(select(AuditLog).order_by(AuditLog.id.desc()).limit(1))
         prev = last.hash if last else ""
         entry = AuditLog(ts=utcnow(), username=username, role=role, action=action, entity_type=entity_type,

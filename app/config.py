@@ -22,6 +22,14 @@ class Settings(BaseSettings):
 
     secret_key: str = ""
     database_url: str = "sqlite:///./var/onerecon.db"
+    db_pool_mode: str = "auto"  # auto | null (external pooler e.g. Supabase :6543) | queue
+    auto_migrate: bool = True
+    money_decimals: int = 4  # amounts are reconciled exactly as integers of 10^-4 units
+    # Object storage: "local" (disk only) or "supabase" (disk + private Supabase Storage bucket)
+    storage_backend: str = "local"
+    supabase_url: str = ""
+    supabase_service_key: str = ""  # secret / service_role key, server-side only
+    storage_bucket: str = "onerecon"
     data_dir: Path = Path("./var")
     token_ttl_minutes: int = 480
     log_level: str = "INFO"

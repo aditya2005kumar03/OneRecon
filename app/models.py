@@ -8,10 +8,20 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text)
+from decimal import Decimal
+
+from sqlalchemy import JSON as _JSON
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+
+
+# JSONB on PostgreSQL (indexable, compact), plain JSON elsewhere (SQLite for local dev/tests)
+JSON = _JSON().with_variant(JSONB(), "postgresql")
+# Money is stored as exact decimals (never binary floating point)
+MONEY = Numeric(24, 6, asdecimal=True)
 
 
 def utcnow() -> datetime:
@@ -73,6 +83,7 @@ class DataSource(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     ingested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     dataset_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     profile: Mapped[dict] = mapped_column(JSON, default=dict)
     validation: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -93,6 +104,7 @@ class IngestionLoad(Base):
     load_no: Mapped[int] = mapped_column(Integer)
     method: Mapped[str] = mapped_column(String(32))
     origin: Mapped[str] = mapped_column(String(512), default="")
+    content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     records: Mapped[int] = mapped_column(Integer, default=0)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
     status: Mapped[str] = mapped_column(String(32), default="")
@@ -166,6 +178,8 @@ class ReconRun(Base):
     stats: Mapped[dict] = mapped_column(JSON, default=dict)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     config_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    # sha256 over input dataset digests + result-affecting settings + sorted break fingerprints
+    fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     report_pdf: Mapped[str | None] = mapped_column(String(512), nullable=True)
     report_xlsx: Mapped[str | None] = mapped_column(String(512), nullable=True)
     report_csv: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -179,6 +193,10 @@ class Break(Base):
     run_id: Mapped[int] = mapped_column(ForeignKey("recon_runs.id", ondelete="CASCADE"), index=True)
     workflow_id: Mapped[int] = mapped_column(Integer, index=True)
     code: Mapped[str] = mapped_column(String(32), index=True)
+    # Stable identity of a break across runs/reloads: sha256(level|category|sub|key|field|system)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True, default="")
+    # Changes when the break's values change: sha256(fingerprint|canonical values)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
     level: Mapped[str] = mapped_column(String(16))  # transaction | dimension | aggregate
     category: Mapped[str] = mapped_column(String(48), index=True)
     sub_category: Mapped[str] = mapped_column(String(64), default="")
@@ -189,9 +207,9 @@ class Break(Base):
     sources: Mapped[list] = mapped_column(JSON, default=list)
     deviating_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     values: Mapped[dict] = mapped_column(JSON, default=dict)
-    difference: Mapped[float | None] = mapped_column(Float, nullable=True)
+    difference: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     difference_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
-    materiality: Mapped[float] = mapped_column(Float, default=0.0)
+    materiality: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
     risk_score: Mapped[float] = mapped_column(Float, default=0.0)
     priority: Mapped[str] = mapped_column(String(16), default="low", index=True)
     score_breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
