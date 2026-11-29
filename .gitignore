@@ -10,3 +10,6 @@ var/
 datasets/
 !datasets/README.md
 .DS_Store
+web/node_modules/
+web/dist/
+web/e2e/shots/

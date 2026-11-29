@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     supabase_service_key: str = ""  # secret / service_role key, server-side only
     storage_bucket: str = "onerecon"
     data_dir: Path = Path("./var")
+    # Built React app (npm run build in web/); served at / when present, classic UI at /classic
+    web_dist: Path = Path(__file__).resolve().parent.parent / "web" / "dist"
     token_ttl_minutes: int = 480
     log_level: str = "INFO"
 

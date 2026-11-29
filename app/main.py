@@ -95,13 +95,37 @@ def create_app() -> FastAPI:
     def health():
         return {"status": "ok", "service": "OneRecon"}
 
+    _mount_frontends(app)
+    return app
+
+
+def _mount_frontends(app: FastAPI) -> None:
+    """React build at / (with a fallback so deep links survive a refresh); classic UI at /classic."""
     if FRONTEND.exists():
         app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 
-        @app.get("/", include_in_schema=False)
-        def index():
+        @app.get("/classic", include_in_schema=False)
+        def classic():
             return FileResponse(FRONTEND / "index.html")
-    return app
+
+    dist = Path(get_settings().web_dist).resolve()
+    if not (dist / "index.html").exists():
+        if FRONTEND.exists():
+            @app.get("/", include_in_schema=False)
+            def index():
+                return FileResponse(FRONTEND / "index.html")
+        return
+    if (dist / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str):
+        if path == "api" or path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        candidate = (dist / path).resolve()
+        if path and candidate.is_file() and dist in candidate.parents:
+            return FileResponse(candidate)
+        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 app = create_app()

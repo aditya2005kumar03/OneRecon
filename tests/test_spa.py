@@ -1,0 +1,57 @@
+"""The React build is served at / with a fallback so deep links survive a refresh; the API is untouched."""
+from fastapi.testclient import TestClient
+
+
+def _client(tmp_path, monkeypatch):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><div id=root>react</div>")
+    (dist / "assets" / "app-123.js").write_text("console.log(1)")
+    (dist / "favicon.svg").write_text("<svg/>")
+    monkeypatch.setenv("ONERECON_WEB_DIST", str(dist))
+    from app.config import get_settings
+    get_settings.cache_clear()
+    from app.main import create_app
+    try:
+        return TestClient(create_app())
+    finally:
+        get_settings.cache_clear()
+
+
+def test_deep_links_return_the_react_app(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    for path in ("/", "/runs/12", "/workflows/3/mapping", "/breaks"):
+        r = c.get(path)
+        assert r.status_code == 200 and "react" in r.text, path
+
+
+def test_assets_and_root_files_are_served(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    assert c.get("/assets/app-123.js").text == "console.log(1)"
+    assert c.get("/favicon.svg").text == "<svg/>"
+    assert c.get("/assets/missing.js").status_code == 404
+
+
+def test_api_paths_are_never_swallowed(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    r = c.get("/api/does-not-exist")
+    assert r.status_code == 404 and r.headers["content-type"].startswith("application/json")
+    assert c.get("/api/health").json()["status"] == "ok"
+
+
+def test_classic_ui_stays_available(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    r = c.get("/classic")
+    assert r.status_code == 200 and "/static/js/app.js" in r.text
+
+
+def test_without_a_build_the_classic_ui_is_served_at_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONERECON_WEB_DIST", str(tmp_path / "nope"))
+    from app.config import get_settings
+    get_settings.cache_clear()
+    from app.main import create_app
+    try:
+        r = TestClient(create_app()).get("/")
+    finally:
+        get_settings.cache_clear()
+    assert r.status_code == 200 and "/static/js/app.js" in r.text
