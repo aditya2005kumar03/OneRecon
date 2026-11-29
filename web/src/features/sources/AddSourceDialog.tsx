@@ -1,3 +1,4 @@
+import { SampleFiles } from "@/features/demo/Demo";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -44,6 +45,7 @@ export function AddSourceDialog({ wf, open, onOpenChange }: { wf: WorkflowDetail
           </Field>
         </div>
         {method === "file" && <p className="text-[13px] text-muted">You'll upload the file after adding the source.</p>}
+        <SampleFiles />
         {method === "api" && <>
           <Field label="Endpoint URL" error={error && name.trim() ? error : undefined}><Input value={f.url} onChange={set("url")} placeholder="http://127.0.0.1:5003/api/ma/transactions" /></Field>
           <div className="grid gap-4 sm:grid-cols-2">

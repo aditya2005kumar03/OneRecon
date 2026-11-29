@@ -114,3 +114,16 @@ def test_outbound_webhook_blocked(client, inv, demo_on):
     assert r.status_code == 403 and "webhook" in r.json()["detail"]
     ok = client.patch(f"/api/workflows/{wid}", json={"outbound": {"methods": [{"type": "api"}, {"type": "file"}]}}, headers=inv)
     assert ok.status_code == 200
+
+
+def test_api_url_query_is_kept_with_pagination():
+    import httpx
+    from app.services.ingestion import fetch_api
+    seen = []
+
+    def handler(req):
+        seen.append(dict(req.url.params))
+        return httpx.Response(200, json={"data": [{"a": 1}], "total_pages": 1})
+    df, _ = fetch_api({"url": "http://ma.local/api/x?period=202607", "data_path": "data",
+                       "pagination": {"type": "page", "page_size": 10}}, httpx.Client(transport=httpx.MockTransport(handler)))
+    assert len(df) == 1 and seen[0]["period"] == "202607" and seen[0]["page"] == "1"

@@ -1,3 +1,4 @@
+import { DemoBanner } from "@/features/demo/Demo";
 import { Bot, FileCheck2, LayoutDashboard, ListChecks, LogOut, Moon, ScrollText, Sun, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
@@ -48,6 +49,7 @@ export function AppShell() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
+        <DemoBanner />
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-line bg-surface/95 px-6 backdrop-blur">
           <div className="md:hidden"><Logo dark={false} /></div>
           <nav aria-label="Mobile" className="flex gap-3 overflow-x-auto text-sm md:hidden">

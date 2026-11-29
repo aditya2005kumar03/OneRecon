@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { errorMessage } from "@/lib/api";
+import { DemoSignIn } from "@/features/demo/Demo";
 import { useAuth } from "./AuthProvider";
 
 export function LoginPage() {
@@ -46,6 +47,7 @@ export function LoginPage() {
       <main className="flex items-center justify-center bg-bg p-6">
         <form onSubmit={submit} className="w-full max-w-sm" noValidate>
           <div className="mb-8 lg:hidden"><Logo dark={false} /></div>
+          <DemoSignIn login={async (u, p) => { await login(u, p); navigate(from, { replace: true }); }} />
           <h1>Sign in</h1>
           <p className="mt-1 text-sm text-muted">Use the account an approver created for you.</p>
           <div className="mt-6 flex flex-col gap-4">

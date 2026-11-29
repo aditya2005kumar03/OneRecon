@@ -195,7 +195,10 @@ def fetch_api(config: dict, client: httpx.Client | None = None) -> tuple[pd.Data
         raise IngestionError("API URL must start with http:// or https://")
     method = config.get("method", "GET").upper()
     headers = {k: resolve_env(v) for k, v in (config.get("headers") or {}).items()}
-    params = dict(config.get("params") or {})
+    # httpx replaces a URL's query string when params are passed, so move it into params (explicit params win)
+    u = httpx.URL(url)
+    params = {**dict(u.params), **dict(config.get("params") or {})}
+    url = str(u.copy_with(query=None))
     data_path = config.get("data_path") or None
     pag = config.get("pagination") or {}
     ptype = pag.get("type", "auto")
