@@ -101,3 +101,18 @@ def test_skipped_when_splink_missing(monkeypatch):
     a, s, _ = world(n_anchor=60, n_rekey=5)
     r = resolve_keys("GL", {"GL": a, "FA": s}, F, SPLINK_ONLY)
     assert "skipped" in r.stats["FA"]["probabilistic_training"] and r.matches == []
+
+
+def test_competing_twins_are_suggested_not_auto_matched():
+    # two FA records with identical content compete for one GL record (a re-keyed original and its duplicate
+    # posting): the data cannot tell which is the original, so a person decides.
+    a, s, _ = world()
+    i = int(s.index[s["_key"] == "M26-0000"][0])
+    twin = s.loc[[i]].assign(_key="DUP-1", _row=len(s))
+    s2 = pd.concat([s, twin], ignore_index=True)
+    r = resolve_keys("GL", {"GL": a, "FA": s2}, F, SPLINK_ONLY)
+    target = next(m.anchor_key for m in resolve_keys("GL", {"GL": a, "FA": s}, F, SPLINK_ONLY).matches
+                  if m.source_key == "M26-0000")
+    assert not [m for m in r.matches if m.anchor_key == target]
+    assert [x for x in r.suggestions if x.anchor_key == target]
+    assert r.stats["FA"]["ambiguous"] >= 1

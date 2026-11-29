@@ -350,7 +350,8 @@ def resolve_keys(anchor_id: str, frames: dict[str, pd.DataFrame], fields: MatchF
         a_res = anchor[~anchor["_skey"].isin(s_keys)]
         s_res = s_all[~on_key]
         st = {"records": int(len(s_all)), "exact": int(on_key.sum()), "empty_keys": int((~has_key).sum()),
-              "learned": 0, "rule": 0, "probabilistic": 0, "suggested": 0, "stale_links": 0, "excluded_twins": 0}
+              "learned": 0, "rule": 0, "probabilistic": 0, "suggested": 0, "stale_links": 0, "excluded_twins": 0,
+              "ambiguous": 0}
 
         # duplicate postings: S residual records whose content equals an S record matched on its key
         cols = [c for c in (fields.amount, fields.date, fields.account, fields.description) if _usable(c, s_all)]
@@ -397,8 +398,19 @@ def resolve_keys(anchor_id: str, frames: dict[str, pd.DataFrame], fields: MatchF
             if len(ar) and len(sr):
                 pairs, summary = _probabilistic(ar, sr, anchor, s_all, fields, cfg)
                 st["probabilistic_training"] = summary
+                # contested: another plausible (>= suggest threshold) candidate exists for either record, e.g. a
+                # re-keyed original and its duplicate posting. The data cannot decide, so a person does.
+                n_a, n_s = {}, {}
+                for ak, sk, p, _ in pairs:
+                    if p >= cfg.suggest_threshold:
+                        n_a[ak] = n_a.get(ak, 0) + 1
+                        n_s[sk] = n_s.get(sk, 0) + 1
+                st["ambiguous"] = 0
                 for ak, sk, p, f in _assign_one_to_one(pairs):
-                    if p >= cfg.auto_threshold:
+                    contested = n_a.get(ak, 0) > 1 or n_s.get(sk, 0) > 1
+                    if contested and p >= cfg.suggest_threshold:
+                        st["ambiguous"] += 1
+                    if p >= cfg.auto_threshold and not contested:
                         take(ak, sk, "probabilistic", p, f)
                     elif p >= cfg.suggest_threshold:
                         suggestions.append(Suggestion(sid, sk, ak, float(p), f))
