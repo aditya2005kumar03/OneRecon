@@ -6,8 +6,8 @@ Prerequisites (in separate terminals):
 
 Then:
     python scripts/seed_demo.py --investigator investigator1 --approver approver1
-    (passwords are read from ONERECON_DEMO_INVESTIGATOR_PASSWORD / ONERECON_DEMO_APPROVER_PASSWORD
-     or prompted)
+    (passwords come from ONERECON_DEMO_INVESTIGATOR_PASSWORD / ONERECON_DEMO_APPROVER_PASSWORD, else the
+     bootstrap passwords in .env for the two starting accounts, else a prompt)
 
 What it does, through the public REST API only (exactly what a user does in the UI):
   1. creates workflows "GL-MA-FA June 2026", "... July 2026", "... August 2026"
@@ -35,6 +35,18 @@ MONTHS = [("June", "Historical Data/june", "202606", 5001, "2026-06"),
           ("August", "Current Data/august", "202608", 5003, "2026-08")]
 
 
+def _bootstrap_password(username: str) -> str:
+    """The .env bootstrap password for this username, if it is one of the two starting accounts."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    try:
+        from app.config import get_settings
+    except Exception:  # noqa: BLE001 - optional convenience only
+        return ""
+    s = get_settings()
+    return {s.bootstrap_investigator: s.bootstrap_investigator_password,
+            s.bootstrap_approver: s.bootstrap_approver_password}.get(username, "")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://127.0.0.1:8000")
@@ -50,8 +62,10 @@ def main(argv=None) -> int:
     if not ds.exists():
         print(f"Dataset folder not found: {ds}", file=sys.stderr)
         return 2
-    ipw = os.environ.get("ONERECON_DEMO_INVESTIGATOR_PASSWORD") or getpass.getpass(f"Password for {a.investigator}: ")
-    apw = os.environ.get("ONERECON_DEMO_APPROVER_PASSWORD") or getpass.getpass(f"Password for {a.approver}: ")
+    ipw = os.environ.get("ONERECON_DEMO_INVESTIGATOR_PASSWORD") or _bootstrap_password(a.investigator) \
+        or getpass.getpass(f"Password for {a.investigator}: ")
+    apw = os.environ.get("ONERECON_DEMO_APPROVER_PASSWORD") or _bootstrap_password(a.approver) \
+        or getpass.getpass(f"Password for {a.approver}: ")
     c = httpx.Client(base_url=a.url, timeout=300, trust_env=False)
 
     def login(u, p):
