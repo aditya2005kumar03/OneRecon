@@ -49,7 +49,9 @@ def save_upload(upload: UploadFile, subdir: str = "") -> tuple[str, str, int]:
     dest_dir = s.uploads_dir / subdir if subdir else s.uploads_dir
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / f"{uuid.uuid4().hex[:10]}_{name}"
-    limit = s.max_upload_mb * 1024 * 1024
+    from app import demo
+    demo_limit = demo.upload_limit_bytes()
+    limit = demo_limit or s.max_upload_mb * 1024 * 1024
     size = 0
     with open(dest, "wb") as fh:
         while chunk := upload.file.read(1024 * 1024):
@@ -57,6 +59,8 @@ def save_upload(upload: UploadFile, subdir: str = "") -> tuple[str, str, int]:
             if size > limit:
                 fh.close()
                 dest.unlink(missing_ok=True)
+                if demo_limit:
+                    raise HTTPException(403, demo.limit_message(f"files over {demo.MAX_UPLOAD_MB} MB"))
                 raise HTTPException(413, f"File exceeds the {s.max_upload_mb} MB upload limit")
             fh.write(chunk)
     if size == 0:

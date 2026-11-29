@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, demo
 from app.api.common import get_source, get_workflow, run_dict, save_upload, source_dict
 from app.db import get_db
 from app.models import DataSource, IngestionLoad, ReconRun, User, Workflow, utcnow
@@ -97,6 +97,7 @@ def create_workflow(body: WorkflowIn, user: User = Depends(get_current_user), db
     if not name:
         raise HTTPException(400, "Workflow name is mandatory")
     _check_period(body.period)
+    demo.check_limit(db, "workflows")
     if db.scalar(select(Workflow).where(func.lower(Workflow.name) == name.lower(), Workflow.deleted_at.is_(None))):
         raise HTTPException(409, "A workflow with this name already exists")
     wf = Workflow(name=name, description=body.description, period=body.period or None, config=dict(DEFAULT_CONFIG),
@@ -156,6 +157,7 @@ def update_workflow(wid: int, body: WorkflowPatch, user: User = Depends(get_curr
         cfg["matching"] = _check_matching(cfg.get("matching") or {}, body.matching)
         changes["matching"] = cfg["matching"]
     if body.outbound is not None:
+        demo.check_outbound(body.outbound.get("methods", []))
         try:
             methods = validate_methods(body.outbound.get("methods", []))
         except ValueError as exc:
@@ -205,10 +207,11 @@ def add_source(wid: int, body: SourceIn, user: User = Depends(get_current_user),
     wf = get_workflow(db, wid)
     if body.method not in ("file", "api", "database", "mq"):
         raise HTTPException(400, "Method must be one of file, api, database, mq")
+    demo.check_source(body.method, body.config)
     name = body.name.strip()
     if any(s.name.lower() == name.lower() for s in wf.sources):
         raise HTTPException(409, f"Source '{name}' already exists in this workflow")
-    if body.method == "api" and not str(body.config.get("url", "")).startswith(("http://", "https://", "${")):
+    if body.method == "api" and not str(body.config.get("url", "")).startswith(("http://", "https://", "${", demo.MA_PREFIX)):
         raise HTTPException(400, "API sources need a URL starting with http:// or https://")
     if body.method == "database" and not body.config.get("url"):
         raise HTTPException(400, "Database sources need a connection URL")
@@ -230,6 +233,7 @@ def update_source(sid: int, body: dict, user: User = Depends(get_current_user), 
     if "config" in body and isinstance(body["config"], dict):
         cfg = dict(s.config or {})
         cfg.update(body["config"])
+        demo.check_source(s.method, cfg)
         s.config = cfg
     if "position" in body:
         s.position = int(body["position"])

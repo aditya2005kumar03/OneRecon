@@ -91,6 +91,12 @@ def create_app() -> FastAPI:
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse(status_code=500, content={"detail": "Internal error - see server log for details"})
 
+    @app.get("/api/config")
+    def public_config():
+        """What the UI needs before sign-in (demo mode and its public accounts)."""
+        from app import demo
+        return demo.config_payload()
+
     @app.get("/api/health")
     def health():
         return {"status": "ok", "service": "OneRecon"}

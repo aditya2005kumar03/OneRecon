@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, demo
 from app.api.common import user_dict
 from app.db import get_db
 from app.models import ROLES, User
@@ -66,6 +66,7 @@ def list_users(_: User = Depends(get_current_user), db: Session = Depends(get_db
 def create_user(body: UserIn, actor: User = Depends(require_approver), db: Session = Depends(get_db)):
     if body.role not in ROLES:
         raise HTTPException(400, f"Role must be one of {', '.join(ROLES)}")
+    demo.check_limit(db, "users")
     if db.scalar(select(User).where(User.username == body.username)):
         raise HTTPException(409, "Username already exists")
     u = User(username=body.username, full_name=body.full_name, email=body.email, role=body.role,
@@ -81,6 +82,7 @@ def update_user(uid: int, body: UserPatch, actor: User = Depends(require_approve
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "User not found")
+    demo.protect_demo_user(u.username, body.role, body.is_active, body.password)
     changes = {}
     if body.role is not None:
         if body.role not in ROLES:

@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     mapping_common_threshold: float = 0.95
     mapping_potential_threshold: float = 0.75
     max_upload_mb: int = 200
+    # public demo (app/demo.py): shared, guard-railed, reset nightly by POST /api/demo/reset
+    demo_mode: bool = False
+    demo_reset_secret: str = ""
+    run_inline: bool = False  # run reconciliations inside the request (serverless hosts)
 
     # Derived paths
     @property

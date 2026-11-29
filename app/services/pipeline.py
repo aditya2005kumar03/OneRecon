@@ -100,6 +100,10 @@ def ingest_source(db: Session, source: DataSource, user: User, file_path: str | 
             df, origin = consume_queue(db, cfg.get("topic", ""))
         else:
             raise IngestionError(f"Unknown ingestion method '{source.method}'")
+        from app import demo
+        too_many = demo.check_rows(len(df))
+        if too_many:
+            raise IngestionError(too_many)
         load_ms = int((time.perf_counter() - t0) * 1000)
         profile = profile_frame(df)
         prev, prev_df = _previous_load(db, source)

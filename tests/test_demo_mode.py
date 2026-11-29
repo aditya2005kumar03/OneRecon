@@ -1,0 +1,116 @@
+"""Demo mode guard rails (publish task 2). Demo mode is off by default; these tests switch it on per test."""
+import io
+
+import pytest
+
+import app.demo as demo
+from app.config import get_settings
+
+
+@pytest.fixture
+def demo_on(monkeypatch):
+    monkeypatch.setattr(get_settings(), "demo_mode", True)
+    yield
+
+
+def _csv(rows: int) -> bytes:
+    return ("TransactionID,Amount\n" + "".join(f"T{i},{i}.00\n" for i in range(rows))).encode()
+
+
+def _wf(client, inv, name):
+    r = client.post("/api/workflows", json={"name": name, "period": "2026-08"}, headers=inv)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_config_reports_demo_off_by_default(client):
+    assert client.get("/api/config").json() == {"demo": False, "demo_users": []}
+
+
+def test_config_reports_demo_users(client, demo_on):
+    cfg = client.get("/api/config").json()
+    assert cfg["demo"] is True
+    assert {u["username"] for u in cfg["demo_users"]} == {"demo-investigator", "demo-approver"}
+    assert {u["role"] for u in cfg["demo_users"]} == {"investigator", "approver"}
+
+
+def test_workflow_limit(client, inv, demo_on, monkeypatch):
+    from sqlalchemy import func, select
+    from app.db import session_scope
+    from app.models import Workflow
+    with session_scope() as db:
+        n = db.scalar(select(func.count()).select_from(Workflow).where(Workflow.deleted_at.is_(None)))
+    monkeypatch.setattr(demo, "MAX_WORKFLOWS", n + 1)
+    _wf(client, inv, "Demo limit one")
+    r = client.post("/api/workflows", json={"name": "Demo limit two"}, headers=inv)
+    assert r.status_code == 403 and r.json()["detail"] == "Demo limit reached: 15 workflows. The demo resets every night." \
+        .replace("15", str(n + 1))
+
+
+def test_user_limit_and_protected_demo_accounts(client, appr, demo_on, monkeypatch):
+    from app.db import session_scope
+    from app.security import hash_password
+    from app.models import ROLE_INVESTIGATOR, User
+    with session_scope() as db:
+        if not db.query(User).filter(User.username == "demo-investigator").first():
+            db.add(User(username="demo-investigator", role=ROLE_INVESTIGATOR,
+                        password_hash=hash_password("demo-investigator"), created_by="test"))
+            db.commit()
+        uid = db.query(User).filter(User.username == "demo-investigator").one().id
+        n = db.query(User).filter(User.is_active.is_(True)).count()
+    for body in ({"is_active": False}, {"password": "new-password-1"}, {"role": "approver"}):
+        r = client.patch(f"/api/users/{uid}", json=body, headers=appr)
+        assert r.status_code == 403 and "demo account" in r.json()["detail"], body
+    assert client.patch(f"/api/users/{uid}", json={"full_name": "Demo Investigator"}, headers=appr).status_code == 200
+    monkeypatch.setattr(demo, "MAX_USERS", n)
+    r = client.post("/api/users", json={"username": "extra-user", "password": "password-123", "role": "investigator"},
+                    headers=appr)
+    assert r.status_code == 403 and r.json()["detail"].startswith("Demo limit reached")
+
+
+def test_upload_size_and_row_limits(client, inv, demo_on, monkeypatch):
+    wid = _wf(client, inv, "Demo uploads")
+    sid = client.post(f"/api/workflows/{wid}/sources", json={"name": "GL", "method": "file"}, headers=inv).json()["id"]
+    big = b"x" * (4 * 1024 * 1024 + 10)
+    r = client.post(f"/api/sources/{sid}/upload", files={"file": ("big.csv", io.BytesIO(big))}, headers=inv)
+    assert r.status_code == 403 and r.json()["detail"] == "Demo limit reached: files over 4 MB. The demo resets every night."
+    monkeypatch.setattr(demo, "MAX_ROWS", 50)
+    r = client.post(f"/api/sources/{sid}/upload", files={"file": ("rows.csv", io.BytesIO(_csv(51)))}, headers=inv)
+    body = r.json()
+    assert body["status"] == "failed" and "more than 50 rows" in (body.get("error") or "")
+    r = client.post(f"/api/sources/{sid}/upload", files={"file": ("rows.csv", io.BytesIO(_csv(50)))}, headers=inv)
+    assert r.json()["status"] != "failed"
+
+
+def test_external_connections_blocked(client, inv, demo_on):
+    wid = _wf(client, inv, "Demo network")
+    r = client.post(f"/api/workflows/{wid}/sources", json={"name": "X", "method": "database",
+                                                           "config": {"url": "postgresql://h/db", "query": "select 1"}},
+                    headers=inv)
+    assert r.status_code == 403 and "database" in r.json()["detail"]
+    r = client.post(f"/api/workflows/{wid}/sources", json={"name": "Y", "method": "api",
+                                                           "config": {"url": "http://169.254.169.254/latest"}}, headers=inv)
+    assert r.status_code == 403 and "/api/demo/" in r.json()["detail"]
+
+
+def test_runs_inline_in_demo_mode(monkeypatch, demo_on):
+    import app.runner as runner
+    called = []
+    monkeypatch.setattr(runner, "SYNC", False)
+    monkeypatch.setattr("app.services.pipeline.execute_run", lambda rid: called.append(rid))
+    runner.submit(123)
+    assert called == [123]
+
+
+def test_no_limits_when_demo_off(client, inv, monkeypatch):
+    monkeypatch.setattr(demo, "MAX_WORKFLOWS", 0)
+    _wf(client, inv, "Not a demo")
+
+
+def test_outbound_webhook_blocked(client, inv, demo_on):
+    wid = _wf(client, inv, "Demo webhook")
+    r = client.patch(f"/api/workflows/{wid}", json={"outbound": {"methods": [{"type": "api", "target": "https://example.com/hook"}]}},
+                     headers=inv)
+    assert r.status_code == 403 and "webhook" in r.json()["detail"]
+    ok = client.patch(f"/api/workflows/{wid}", json={"outbound": {"methods": [{"type": "api"}, {"type": "file"}]}}, headers=inv)
+    assert ok.status_code == 200
