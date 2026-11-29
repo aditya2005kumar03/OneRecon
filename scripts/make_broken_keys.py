@@ -48,22 +48,18 @@ def _one(folder: Path, pattern: str) -> Path:
     return hits[0]
 
 
-def make_scenario(month_dir: Path, out_dir: Path, rate: float = 0.08, seed: int = 42,
-                  empty_rate: float = 0.01) -> dict:
-    month_dir, out_dir = Path(month_dir), Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    fa_path = _one(month_dir, "fa_report_*.csv")
-    fa = pd.read_csv(fa_path, dtype=str, keep_default_na=False)
+def rekey_frame(fa: pd.DataFrame, rate: float = 0.08, seed: int = 42, empty_rate: float = 0.01
+                ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Re-key a copy of an FA frame (all columns as strings). Returns (frame, truth)."""
+    fa = fa.copy()
     n = len(fa)
     rng = np.random.default_rng(seed)
-
     n_rekey = int(round(rate * n))
     rekey_rows = rng.permutation(n)[:n_rekey]  # random order; first half gets no noise
     half = n_rekey // 2
     noise = ["none"] * half + [NOISE_SPLIT[i % 3] for i in range(n_rekey - half)]
     rest = np.setdiff1d(np.arange(n), rekey_rows)
     empty_rows = rng.permutation(rest)[:int(round(empty_rate * n))]
-
     truth = []
     dates = pd.to_datetime(fa["TransactionDate"])
     for row, kind in zip(rekey_rows.tolist(), noise):
@@ -78,9 +74,19 @@ def make_scenario(month_dir: Path, out_dir: Path, rate: float = 0.08, seed: int 
     for row in sorted(empty_rows.tolist()):
         truth.append({"row": row, "new_key": "", "original_key": fa.at[row, "TransactionID"], "noise": "empty"})
         fa.at[row, "TransactionID"] = ""
+    return fa, pd.DataFrame(truth).sort_values("row").reset_index(drop=True)
+
+
+def make_scenario(month_dir: Path, out_dir: Path, rate: float = 0.08, seed: int = 42,
+                  empty_rate: float = 0.01) -> dict:
+    month_dir, out_dir = Path(month_dir), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fa_path = _one(month_dir, "fa_report_*.csv")
+    fa = pd.read_csv(fa_path, dtype=str, keep_default_na=False)
+    fa, tdf = rekey_frame(fa, rate, seed, empty_rate)
+    n = len(fa)
 
     fa.to_csv(out_dir / fa_path.name, index=False, lineterminator="\n")
-    tdf = pd.DataFrame(truth).sort_values("row").reset_index(drop=True)
     tdf.to_csv(out_dir / "truth.csv", index=False, lineterminator="\n")
     for pattern in ("gl_report_*.xml", "join_map.txt", "ma_api_server_*.py"):
         src = _one(month_dir, pattern)
