@@ -1,6 +1,6 @@
 # Publishing OneRecon: public repository and live demo
 
-Status: draft for Adi's approval, 2026-11-29.
+Status: approved by Adi, 2026-11-29.
 
 ## Why
 
@@ -43,7 +43,7 @@ Paribas, and Adi is not sure whether the rules allow publishing them. So nothing
 - **G3. Demo mode** (`ONERECON_DEMO_MODE=true`, off by default):
   - The sign-in page offers **"Try as investigator"** and **"Try as approver"**. Both credentials are public, and
     they are only for the demo.
-  - A thin banner on every page: "Demo with generated data. Anything you change is reset every night."
+  - A thin banner on every page reading "Demo" (Adi's wording). The sign-in page says the data is generated and resets nightly.
   - **MA is served by the app itself** at `/api/demo/ma/transactions`, so the REST-API ingestion path works without
     separate MA servers.
   - **Sample files** (GL, FA and the join map) can be downloaded from the "Add data source" dialog, so a visitor can
