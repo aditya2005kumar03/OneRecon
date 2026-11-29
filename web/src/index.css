@@ -1,0 +1,137 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Palette approved for OneRecon (spec: docs/superpowers/specs/2026-11-29-react-ui-design.md).
+   60% neutral surfaces, 30% navy structure, 10% teal action; crimson, amber and gold sparingly.
+   Every text pair below is >= 4.5:1 (WCAG AA). */
+:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --subtle: #eef2f7;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --fg: #0f1b2d;
+  --muted: #526079;
+  --navy: #14284b;
+  --navy-hover: #1c3560;
+  --navy-fg: #ffffff;
+  --navy-muted: #afc0dd;
+  --teal: #0e7468;
+  --teal-hover: #0b5f55;
+  --on-teal: #ffffff;
+  --teal-soft: #e3f3f0;
+  --crimson: #b42335;
+  --crimson-soft: #fbe9eb;
+  --amber: #9a5a06;
+  --amber-soft: #fbf0df;
+  --indigo: #3b54c9;
+  --indigo-soft: #eceffc;
+  --gold: #8a6a12;
+  --gold-fill: #c9a227;
+  --gold-soft: #f7f0da;
+  --slate-soft: #eef1f5;
+  --focus: #3b54c9;
+  --chart-1: #14284b;
+  --chart-2: #0e7468;
+  --chart-3: #c9a227;
+  --chart-4: #3b54c9;
+  --chart-5: #7b8aa3;
+  --chart-6: #b42335;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0b1220;
+  --surface: #111a2c;
+  --subtle: #17223a;
+  --border: #24314d;
+  --border-strong: #33415f;
+  --fg: #e7ecf4;
+  --muted: #94a3bc;
+  --navy: #0e1a33;
+  --navy-hover: #16264a;
+  --navy-fg: #e7ecf4;
+  --navy-muted: #94a3bc;
+  --teal: #2bc4ae;
+  --teal-hover: #4dd6c2;
+  --on-teal: #04201d;
+  --teal-soft: #0f2f2c;
+  --crimson: #f2737f;
+  --crimson-soft: #3a1820;
+  --amber: #e8a33d;
+  --amber-soft: #33250f;
+  --indigo: #8ea2ff;
+  --indigo-soft: #1c2550;
+  --gold: #d9b44a;
+  --gold-fill: #d9b44a;
+  --gold-soft: #2e2712;
+  --slate-soft: #1a2438;
+  --focus: #8ea2ff;
+  --chart-1: #8ea2ff;
+  --chart-2: #2bc4ae;
+  --chart-3: #d9b44a;
+  --chart-4: #c4cfff;
+  --chart-5: #6f7f9c;
+  --chart-6: #f2737f;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-navy: var(--navy);
+  --color-navy-hover: var(--navy-hover);
+  --color-navy-fg: var(--navy-fg);
+  --color-navy-muted: var(--navy-muted);
+  --color-teal: var(--teal);
+  --color-teal-hover: var(--teal-hover);
+  --color-on-teal: var(--on-teal);
+  --color-teal-soft: var(--teal-soft);
+  --color-crimson: var(--crimson);
+  --color-crimson-soft: var(--crimson-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-indigo: var(--indigo);
+  --color-indigo-soft: var(--indigo-soft);
+  --color-gold: var(--gold);
+  --color-gold-fill: var(--gold-fill);
+  --color-gold-soft: var(--gold-soft);
+  --color-slate-soft: var(--slate-soft);
+  --color-focus: var(--focus);
+}
+
+@layer base {
+  html { font-family: var(--font-sans); background: var(--bg); color: var(--fg); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; font-size: 14px; line-height: 1.5; }
+  h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+  h1 { font-size: 1.5rem; line-height: 1.25; }
+  h2 { font-size: 1.0625rem; line-height: 1.35; }
+  h3 { font-size: 0.9375rem; line-height: 1.4; }
+  a { color: var(--indigo); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+  ::selection { background: var(--indigo-soft); }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer utilities {
+  .num { font-variant-numeric: tabular-nums; }
+  .scrollbar-thin { scrollbar-width: thin; }
+}
+
+/* React Flow theming */
+.react-flow { --xy-background-color: transparent; --xy-edge-stroke: var(--border-strong); }
+.react-flow__attribution { display: none; }
+.react-flow__handle { width: 8px; height: 8px; background: var(--surface); border: 1.5px solid var(--muted); }
+.react-flow__handle:hover { background: var(--teal); border-color: var(--teal); }
+.react-flow__controls-button { background: var(--surface); border-color: var(--border); color: var(--fg); fill: var(--fg); }

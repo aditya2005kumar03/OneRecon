@@ -47,7 +47,7 @@ export interface RunStats {
 
 export interface Delivery { method: string; target: string; status: string; detail: string; ts: string }
 
-export interface RunDetail extends Run {
+export interface RunDetail extends Omit<Run, "workflow"> {
   stats: RunStats;
   workflow: { id: number; name: string } & Record<string, unknown>;
   deliveries: Delivery[];
