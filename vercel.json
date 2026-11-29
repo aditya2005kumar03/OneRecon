@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "cd web && npm ci && npm run build",
+  "regions": [
+    "bom1"
+  ],
   "functions": {
     "app/main.py": {
       "maxDuration": 300,
@@ -9,6 +12,9 @@
     }
   },
   "crons": [
-    { "path": "/api/demo/reset", "schedule": "30 20 * * *" }
+    {
+      "path": "/api/demo/reset",
+      "schedule": "30 20 * * *"
+    }
   ]
 }
