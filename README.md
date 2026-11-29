@@ -206,10 +206,11 @@ app/
   api/               auth, workflows & ingestion, mapping, runs/breaks/reports, admin (rules, audit, mq)
   services/          ingestion, profiling, validation, rules_engine, nlp, mapping_engine, recon_engine,
                      rca, scoring, predictive, lineage, reporting, outbound, notify, ticketing, copilot,
-                     llm, masking, storage, object_store, money, fingerprints, pipeline
+                     llm, masking, storage, object_store, money, fingerprints, matching, pipeline
 web/                 React app: src/ (lib, components, features/*), e2e/ (headless-Chrome checks)
 frontend/            classic vanilla UI, served at /classic
-scripts/             run_ma_servers.py, seed_demo.py, create_user.py
+scripts/             run_ma_servers.py, seed_demo.py, create_user.py, sync_demo_users.py,
+                     make_broken_keys.py, evaluate_matching.py
 sample_data/         business_rules.txt (default rules), fx_rates.csv, client_type_mapping.csv
 migrations/          Alembic env, versions/, sql/postgres_upgrade_head.sql (offline SQL for Supabase)
 tests/               pytest suite (+ synthetic data generator)
@@ -296,11 +297,53 @@ destructive actions, amber for high priority, gold as a small accent for learned
 Light is the default theme; the moon icon switches to dark and the choice is remembered.
 
 **End-to-end check.** With the seeded data and both servers running, `python web/e2e/check.py` drives headless
-Chrome through 20 steps in both roles: sign-in and deep links, maker-checker (submit, override, bulk, approve,
+Chrome through 23 steps in both roles: sign-in and deep links, maker-checker (submit, override, bulk, approve,
 reject with and without a comment), creating a workflow with file uploads, validation go-ahead, AI mapping and save,
-rules, users, audit verification, copilot and the dark theme. It fails on any browser error and saves screenshots
+rules, users, audit verification, copilot, the dark theme and (with the Phase 3 scenario seeded) the matching
+panel and accepting a suggested match. It fails on any browser error and saves screenshots
 to `web/e2e/shots/`.
 
 **Going public later.** Every request goes through `src/lib/api.ts`, whose base URL is `VITE_API_BASE`
 (same origin by default), so hosting the UI separately (for example on Vercel) only needs that variable plus CORS
 on the backend.
+
+## 10. Matching beyond the key (Phase 3)
+
+In the provided data every system carries the same `TransactionID`, so records pair up on their key. Real feeds are
+messier: a system migrates and issues new IDs, a key arrives empty. When a record's key has no partner in the anchor
+system (GL), OneRecon now tries further passes, each on what the previous ones left (`app/services/matching.py`):
+
+| Pass | What it does | Result |
+|---|---|---|
+| 0. Exact key | as before | matched |
+| 1. Learned | links an approver accepted on an earlier run of this workflow | matched |
+| 2. Strict rule | same account (through the join map), exact amount and currency, dates within 3 days, and exactly one candidate on each side | matched |
+| 3. Probabilistic | [Splink](https://github.com/moj-analytical-services/splink) scores account, amount, date, currency, country and description. It learns what true pairs look like from the records that **did** match on their key (no hand labelling), with a fixed seed so runs reproduce | 99% or more and uncontested: matched; 80–99% or contested: suggested to an investigator |
+
+A record matched by a fallback pass is then compared like any other, so a real amount or date difference is still a
+break. The matches themselves are not breaks: the run page shows them in "Matching beyond the key", with a CSV
+download. A suggestion appears on the break ("Possibly the same transaction") with field-by-field evidence; the
+investigator accepts it, an approver approves it, and from the next run the link is applied automatically
+(pass 1). Duplicate postings are kept out of the fallback passes so they stay visible as breaks. Each pass can be
+switched off, and the thresholds changed, under Rules & tolerances → "Matching beyond the key". Splink is optional:
+without it the probabilistic pass is skipped and the run says so.
+
+**Measured, not claimed.** `scripts/make_broken_keys.py` builds a copy of August in which 8% of FA records get new
+keys (half also get a shifted date and/or an abbreviated description) and 1% lose their key, with an answer key
+(`truth.csv`) that the engine never sees. `scripts/evaluate_matching.py` scores the passes against it:
+
+```bash
+python scripts/make_broken_keys.py                     # datasets/scenarios/august_broken_keys
+python scripts/evaluate_matching.py --scenario datasets/scenarios/august_broken_keys --out docs/matching-results.md
+python scripts/seed_demo.py --scenario broken-keys     # adds the workflow "GL-MA-FA August 2026 (FA re-keyed)"
+```
+
+On the default scenario (seed 42; thresholds were checked on seed 7 first): **98.8% of the 1,976 recoverable
+records were recovered** (matched or suggested), and the **1,937 automatic matches were 99.9% correct** (2 wrong).
+Full breakdown by pass and by kind of damage: [docs/matching-results.md](docs/matching-results.md). Real August is
+unchanged: the passes find nothing to match there, and `tests/test_dataset_integration.py` checks every break
+against a recorded baseline.
+
+**Supabase.** Phase 3 adds two tables (`matches`, `match_links`), with Row Level Security on and no API access, like
+the others. uvicorn applies the migration on start; the SQL is also in `migrations/sql/postgres_0001_to_0002.sql`.
+
