@@ -13,7 +13,8 @@ export async function renderRun(el, id) {
   el.append(h("div", { class: "row between", style: { marginBottom: "14px" } },
     h("div", {}, h("div", { class: "small muted" }, h("a", { href: "#/" }, "Dashboard"), " / ", h("a", { href: `#/workflows/${r.workflow.id}` }, r.workflow.name), " / run"),
       h("h1", {}, `Run #${r.run_no} `, badge(r.status), running ? h("span", { class: "small muted" }, " ", spinner(), " ", r.progress) : null),
-      h("div", { class: "muted" }, `Period ${r.period || "–"} · triggered by ${r.triggered_by} · started ${fmt.dt(r.started_at)} · duration ${fmt.ms(r.duration_ms)}`)),
+      h("div", { class: "muted" }, `Period ${r.period || "–"} · triggered by ${r.triggered_by} · started ${fmt.dt(r.started_at)} · duration ${fmt.ms(r.duration_ms)}`),
+      r.fingerprint ? h("div", { class: "small muted mono", title: "SHA-256 over input datasets, settings, mapping and every break. Re-running the same inputs reproduces it exactly." }, `fingerprint ${r.fingerprint.slice(0, 16)}…`) : null),
     h("div", { class: "row" }, ["pdf", "xlsx", "csv"].map((k) => h("button", { disabled: running, onclick: () => api.download(`/api/runs/${id}/report/${k}?regenerate=true`) }, `⤓ ${k.toUpperCase()}`)))));
   if (running) { every(2500, () => { if (location.hash === `#/runs/${id}`) render(); }); return; }
   if (r.status === "failed") el.append(h("div", { class: "callout warn", style: { marginBottom: "14px" } }, h("b", {}, "Reconciliation failed: "), r.error, h("div", { class: "small" }, "A failure report is still available for download.")));

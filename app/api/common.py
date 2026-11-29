@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.services.object_store import persist
 from app.config import get_settings
 from app.models import Break, DataSource, ReconRun, User, Workflow
 from app.services.masking import mask_break_dict, sensitive_fields
@@ -61,7 +62,7 @@ def save_upload(upload: UploadFile, subdir: str = "") -> tuple[str, str, int]:
     if size == 0:
         dest.unlink(missing_ok=True)
         raise HTTPException(400, "Uploaded file is empty")
-    return str(dest), upload.filename or name, size
+    return persist(dest), upload.filename or name, size
 
 
 def user_dict(u: User) -> dict:
@@ -92,7 +93,7 @@ def run_dict(r: ReconRun, full: bool = False) -> dict:
     st = r.stats or {}
     d = {"id": r.id, "workflow_id": r.workflow_id, "run_no": r.run_no, "period": r.period, "status": r.status,
          "progress": r.progress, "started_at": r.started_at, "finished_at": r.finished_at, "duration_ms": r.duration_ms,
-         "triggered_by": r.triggered_by, "error": r.error,
+         "triggered_by": r.triggered_by, "error": r.error, "fingerprint": r.fingerprint,
          "summary": {"breaks": st.get("breaks", {}).get("total"), "pct_reconciled": st.get("transactional", {}).get("pct_reconciled"),
                      "keys_total": st.get("transactional", {}).get("keys_total"),
                      "matched": st.get("transactional", {}).get("keys_fully_reconciled"),
@@ -104,11 +105,17 @@ def run_dict(r: ReconRun, full: bool = False) -> dict:
     return d
 
 
+def _dec(v):
+    """Money goes over the wire as an exact decimal string; JSON numbers would round-trip through float."""
+    return None if v is None else format(v.normalize() if hasattr(v, "normalize") else v, "f")
+
+
 def break_dict(b: Break, mask: bool = False, fields: set | None = None, full: bool = False) -> dict:
     d = {"id": b.id, "run_id": b.run_id, "workflow_id": b.workflow_id, "code": b.code, "level": b.level,
          "category": b.category, "sub_category": b.sub_category, "key": b.key, "dimension": b.dimension,
          "account": b.account, "field": b.field, "sources": b.sources, "deviating_source": b.deviating_source,
-         "values": b.values, "difference": b.difference, "difference_pct": b.difference_pct, "materiality": b.materiality,
+         "values": b.values, "difference": _dec(b.difference), "difference_pct": b.difference_pct, "materiality": _dec(b.materiality),
+         "fingerprint": b.fingerprint,
          "risk_score": b.risk_score, "priority": b.priority, "ai_root_cause": b.ai_root_cause,
          "ai_confidence": b.ai_confidence, "ai_recommendation": b.ai_recommendation, "status": b.status,
          "resolution_cause": b.resolution_cause, "resolution_category": b.resolution_category,
@@ -135,4 +142,4 @@ def copy_into_uploads(path: str) -> str:
     s = get_settings()
     dest = s.uploads_dir / f"{uuid.uuid4().hex[:10]}_{safe_name(Path(path).name)}"
     shutil.copy2(path, dest)
-    return str(dest)
+    return persist(dest)

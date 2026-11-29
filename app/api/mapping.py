@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit
+from app.services.object_store import ensure_local
 from app.api.common import get_workflow, save_upload
 from app.config import get_settings
 from app.db import get_db
@@ -198,7 +199,7 @@ def bind(wid: int, body: BindIn, user: User = Depends(get_current_user), db: Ses
     if not mf or mf.workflow_id != wf.id:
         raise HTTPException(404, "Mapping file not found")
     views = _views(wf)
-    df = read_file(mf.file_path, mf.name)
+    df = read_file(ensure_local(mf.file_path), mf.name)
     group = {**body.group, "members": {str(k): v for k, v in body.group.get("members", {}).items() if str(k) in views}}
     if len(group["members"]) < 2:
         raise HTTPException(400, "Map the fields of at least two sources before attaching a mapping file")

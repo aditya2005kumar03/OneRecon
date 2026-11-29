@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -77,7 +78,7 @@ def _systems(question: str, names: list[str]) -> list[str]:
 
 
 def _fmt(v) -> str:
-    return f"{v:,.2f}" if isinstance(v, int | float) else str(v)
+    return f"{v:,.2f}" if isinstance(v, int | float | Decimal) else str(v)
 
 
 def answer(db: Session, question: str, workflow_id: int | None = None, run_id: int | None = None) -> dict:

@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app import audit
+from app.services.object_store import ensure_local
 from app.api.common import break_dict, get_break, get_run, get_workflow, run_dict, workflow_fields
 from app.config import get_settings
 from app.db import get_db
@@ -55,6 +56,7 @@ def download_report(rid: int, kind: str, regenerate: bool = False, user: User = 
     audit.record(db, user, "report_downloaded", "run", r.id, r.workflow_id, {"kind": kind, "regenerated": regenerate})
     media = {"pdf": "application/pdf", "csv": "text/csv",
              "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[kind]
+    path = ensure_local(path)
     return FileResponse(path, media_type=media, filename=path.split("/")[-1])
 
 

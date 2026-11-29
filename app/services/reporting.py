@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 from collections import Counter, defaultdict
+from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 
@@ -53,7 +54,7 @@ ACTION_TEMPLATES = {
 
 
 def recommended_actions(breaks: list) -> list[dict]:
-    groups: dict = defaultdict(lambda: {"n": 0, "impact": 0.0, "field": ""})
+    groups: dict = defaultdict(lambda: {"n": 0, "impact": Decimal(0), "field": ""})
     for b in breaks:
         if getattr(b, "level", None) != "transaction":
             continue
@@ -66,7 +67,7 @@ def recommended_actions(breaks: list) -> list[dict]:
     for (cat, sub, src), g in sorted(groups.items(), key=lambda kv: -kv[1]["impact"]):
         tpl = ACTION_TEMPLATES.get((cat, sub)) or ACTION_TEMPLATES.get((cat, None)) or "Investigate {n} {cat} break(s) in {src}"
         out.append({"action": tpl.format(n=g["n"], src=src, field=g["field"], cat=cat), "category": cat,
-                    "sub_category": sub or "", "source": src, "breaks": g["n"], "exposure": round(g["impact"], 2)})
+                    "sub_category": sub or "", "source": src, "breaks": g["n"], "exposure": float(round(g["impact"], 2))})
     return out
 
 

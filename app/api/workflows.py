@@ -14,6 +14,7 @@ from app.models import DataSource, IngestionLoad, ReconRun, User, Workflow, utcn
 from app.security import get_current_user
 from app.services.outbound import validate_methods
 from app.services.pipeline import ingest_source
+from app.services.fingerprints import dataset_digest
 from app.services.storage import load_dataset, save_dataset
 from app.services.validation import apply_corrections, period_bounds, validate_dataset
 
@@ -320,6 +321,7 @@ def review_source(sid: int, body: ReviewIn, user: User = Depends(get_current_use
     from app.services.profiling import profile_frame
     s.load_count += 1
     s.dataset_path = save_dataset(fixed, s.id, s.load_count, "_corrected")
+    s.content_sha256 = dataset_digest(fixed)
     s.profile = profile_frame(fixed)
     prev = db.scalars(select(IngestionLoad).where(IngestionLoad.source_id == s.id).order_by(IngestionLoad.id.desc())).first()
     v = validate_dataset(fixed, s.profile, None, s.workflow.period, workflow_rules(db, s.workflow), s.name,

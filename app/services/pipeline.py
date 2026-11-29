@@ -18,6 +18,10 @@ from app.models import (AuditLog, Break, BusinessRule, DataSource, IngestionLoad
                         OutboundDelivery, ReconRun, User, Workflow, utcnow)
 from app.services import outbound as outbound_svc
 from app.services import predictive, rca, reporting, scoring
+from app.services.fingerprints import (break_content_hash, break_fingerprint, dataset_digest, file_digest,
+                                       run_fingerprint)
+from app.services.money import money
+from app.services.object_store import ensure_local, persist
 from app.services.ingestion import IngestionError, consume_queue, fetch_api, read_database, read_file
 from app.services.mapping_engine import SourceView, heal_mapping, mapping_warnings
 from app.services.masking import sensitive_fields
@@ -86,7 +90,7 @@ def ingest_source(db: Session, source: DataSource, user: User, file_path: str | 
             path = file_path or source.file_path
             if not path:
                 raise IngestionError("Upload a file for this source")
-            df = read_file(path, original_name or source.file_name, cfg.get("options"))
+            df = read_file(ensure_local(path), original_name or source.file_name, cfg.get("options"))
             origin = f"file {original_name or source.file_name}"
         elif source.method == "api":
             df, origin = fetch_api(cfg)
@@ -105,6 +109,7 @@ def ingest_source(db: Session, source: DataSource, user: User, file_path: str | 
         path = save_dataset(df, source.id, source.load_count)
         duration = int((time.perf_counter() - t0) * 1000)
         source.dataset_path = path
+        source.content_sha256 = dataset_digest(df)
         source.records = int(len(df))
         source.columns = list(df.columns)
         source.duration_ms = duration
@@ -122,6 +127,7 @@ def ingest_source(db: Session, source: DataSource, user: User, file_path: str | 
         prof_store = dict(profile)
         prof_store["value_sets"] = _value_sets(df, profile)
         db.add(IngestionLoad(source_id=source.id, load_no=source.load_count, method=source.method, origin=origin,
+                             content_sha256=source.content_sha256,
                              records=len(df), duration_ms=duration, status=source.status, schema=schema_of(profile),
                              profile=prof_store, validation_summary=v["summary"], finished_at=utcnow(),
                              username=user.username))
@@ -169,7 +175,7 @@ def mapping_frames(db: Session, wf: Workflow) -> dict:
     out = {}
     for mf in wf.mapping_files:
         try:
-            out[str(mf.id)] = read_file(mf.file_path, mf.name)
+            out[str(mf.id)] = read_file(ensure_local(mf.file_path), mf.name)
         except Exception as exc:  # pragma: no cover
             log.warning("Mapping file %s unreadable: %s", mf.id, exc)
     return out
@@ -285,8 +291,9 @@ def execute_run(run_id: int) -> None:
             prev_same = {}
             for r in wf.runs:
                 if r.id != run.id and r.status == "success":
-                    for b in db.scalars(select(Break).where(Break.run_id == r.id, Break.status.in_(("APPROVED", "SUBMITTED")))):
-                        prev_same.setdefault((b.key, b.category, b.field, b.deviating_source), b)
+                    for b in db.scalars(select(Break).where(Break.run_id == r.id, Break.status.in_(("APPROVED", "SUBMITTED")))
+                                        .order_by(Break.id.desc())):
+                        prev_same.setdefault(b.fingerprint, b)  # most recent decision per stable break identity
             deadline = None
             if (wf.config or {}).get("close_deadline"):
                 try:
@@ -301,22 +308,26 @@ def execute_run(run_id: int) -> None:
                 ex = rca.explain(b, anchor)
                 sc = scoring.score_break(b, freq, cap, deadline, fx_rates=fx_rates)
                 learned = learner.suggest(b) or {}
-                prev = prev_same.get((b["key"], b["category"], b["field"], b["deviating_source"]))
+                fp = break_fingerprint(b)
+                ch = break_content_hash(fp, b)
+                prev = prev_same.get(fp)
                 if prev:
                     learned = {**learned, "previous_justification": {
                         "break_code": prev.code, "status": prev.status, "category": prev.resolution_category,
-                        "cause": prev.resolution_cause, "by": prev.submitted_by}}
+                        "cause": prev.resolution_cause, "by": prev.submitted_by,
+                        "unchanged": prev.content_hash == ch}}
                 status = "LINKED" if b["category"] == ROLLUP_VARIANCE and b["evidence"].get("fully_explained") else "OPEN"
                 ev = dict(b["evidence"])
                 ev["rows"] = b.get("rows", {})
                 ev["suggested_category"] = ex["suggested_category"]
                 rows.append(dict(
-                    run_id=run.id, workflow_id=wf.id, code=f"W{wf.id}R{run.run_no}-{i:05d}", level=b["level"],
+                    run_id=run.id, workflow_id=wf.id, code=f"W{wf.id}R{run.run_no}-{i:05d}", fingerprint=fp,
+                    content_hash=ch, level=b["level"],
                     category=b["category"], sub_category=b["sub_category"], key=str(b["key"])[:128],
                     dimension=b.get("dimension") or "", account=(str(b["account"])[:64] if b.get("account") else None),
                     field=b["field"] or "", sources=b["sources"], deviating_source=b["deviating_source"],
-                    values=_jsonable(b["values"]), difference=_num(b.get("difference")),
-                    difference_pct=_num(b.get("difference_pct")), materiality=sc["materiality_amount"],
+                    values=_jsonable(b["values"]), difference=money(b.get("difference")),
+                    difference_pct=_num(b.get("difference_pct")), materiality=money(sc["materiality_amount"]),
                     risk_score=sc["score"], priority=sc["priority"], score_breakdown=sc["breakdown"],
                     ai_root_cause=ex["root_cause"], ai_confidence=ex["confidence"], ai_recommendation=ex["recommendation"],
                     ai_evidence=_jsonable(ev), learned_suggestion=_jsonable(learned),
@@ -334,6 +345,17 @@ def execute_run(run_id: int) -> None:
             if fc:
                 stats["prediction_backtest"] = predictive.backtest(fc, result_breaks)
             stats["ai_summary"] = ai_summary(stats, result_breaks)
+            inputs = {s.name: s.content_sha256 for s in sources}
+            mf_digests = {str(m.id): file_digest(ensure_local(m.file_path)) for m in wf.mapping_files}
+            result_settings = {"tolerances": (wf.config or {}).get("tolerances", {}), "period": wf.period,
+                               "extra_dimensions": (wf.config or {}).get("extra_dimensions", []),
+                               "fx": (wf.config or {}).get("fx") if fx else None,
+                               "money_decimals": get_settings().money_decimals}
+            run.fingerprint = run_fingerprint(inputs, result_settings, mapping, mf_digests,
+                                              [r["content_hash"] for r in rows])
+            stats["reproducibility"] = {"run_fingerprint": run.fingerprint, "input_digests": inputs,
+                                        "mapping_file_digests": mf_digests,
+                                        "note": "same inputs + settings => same fingerprint"}
             run.stats = _jsonable(stats)
             run.status = "success"  # final status; kept as 'running' in the DB until reports/outbound finish
             db.flush()
@@ -422,8 +444,10 @@ def _jsonable(obj):
 def break_frame(breaks: list[Break]) -> pd.DataFrame:
     return pd.DataFrame([{
         "code": b.code, "level": b.level, "category": b.category, "sub_category": b.sub_category, "key": b.key,
-        "account": b.account, "field": b.field, "deviating_source": b.deviating_source, "difference": b.difference,
-        "difference_pct": b.difference_pct, "priority": b.priority, "risk_score": b.risk_score,
+        "account": b.account, "field": b.field, "deviating_source": b.deviating_source,
+        "difference": float(b.difference) if b.difference is not None else None,
+        "difference_exact": format(b.difference, "f") if b.difference is not None else None,
+        "fingerprint": b.fingerprint, "difference_pct": b.difference_pct, "priority": b.priority, "risk_score": b.risk_score,
         "ai_root_cause": b.ai_root_cause, "ai_recommendation": b.ai_recommendation, "status": b.status,
         "resolution_category": b.resolution_category, "resolution_cause": b.resolution_cause} for b in breaks])
 
@@ -435,7 +459,7 @@ def finalize_reports(db: Session, run: ReconRun, wf: Workflow) -> dict:
     fields = sensitive_fields(mapping, (wf.config or {}).get("sensitive_fields"))
     paths = reporting.build_all(run, wf, breaks, list(wf.sources), mapping, audit_rows, get_settings().mask_sensitive,
                                 fields, (run.stats or {}).get("ai_summary"))
-    run.report_pdf, run.report_xlsx, run.report_csv = paths.get("pdf"), paths.get("xlsx"), paths.get("csv")
+    run.report_pdf, run.report_xlsx, run.report_csv = (persist(paths.get(k)) for k in ("pdf", "xlsx", "csv"))
     db.commit()
     return paths
 

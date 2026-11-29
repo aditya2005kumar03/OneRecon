@@ -21,7 +21,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from app.services.profiling import decimals_of, parse_dates, to_number
+from app.services.money import to_units, to_units_tolerance, units_to_decimal, units_to_float
+from app.services.profiling import decimals_of, parse_dates
 from app.services.validation import period_bounds
 
 log = logging.getLogger(__name__)
@@ -123,11 +124,9 @@ def canonicalise(src: ReconSource, groups: list[dict], kinds: dict[str, str], ma
         out[f"{gid}__raw"] = raw.values
         kind = kinds[gid]
         if kind == "amount":
-            vals = to_number(raw)
+            # exact integer minor units (see app/services/money.py)
             scale = (g.get("transforms") or {}).get(src.id, {}).get("multiply")
-            if scale:
-                vals = vals * float(scale)
-            out[gid] = vals.values
+            out[gid] = to_units(raw, scale)
             out[f"{gid}__dec"] = raw.map(decimals_of).values
         elif kind == "date":
             fmt = src.profile["columns"][col].get("date_format")
@@ -181,18 +180,20 @@ def canonicalise(src: ReconSource, groups: list[dict], kinds: dict[str, str], ma
 # ------------------------------------------------------------------ helpers
 
 def _amount_signature(ref: float, val: float, dec: int) -> tuple[str, dict]:
+    """ref/val are exact integer minor units."""
     ev: dict = {}
     if pd.isna(val) or pd.isna(ref):
         return "Non-numeric or missing amount", ev
     diff = val - ref
-    ev["difference"] = round(float(diff), 4)
+    ev["difference"] = units_to_float(diff)
+    ev["difference_exact"] = str(units_to_decimal(diff))
     if ref:
         ev["ratio"] = round(float(val / ref), 6)
         ev["pct"] = round(float(diff / abs(ref) * 100), 4)
     ev["decimals"] = int(dec)
     if val == 0 and ref != 0:
         return "Zero amount", ev
-    if ref != 0 and abs(val + ref) <= 0.005:
+    if ref != 0 and val + ref == 0:
         return "Sign reversal", ev
     if val < 0 <= ref:
         return "Negative amount", ev
@@ -248,7 +249,8 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
 
     canon = {s.id: canonicalise(s, groups, kinds, mapping_frames, anchor.id, fx, date_group) for s in sources}
     breaks: list[dict] = []
-    tol_abs, tol_pct = settings.amount_abs_tolerance, settings.amount_pct_tolerance / 100.0
+    tol_abs = to_units_tolerance(settings.amount_abs_tolerance)  # minor units
+    tol_pct = settings.amount_pct_tolerance / 100.0
 
     def dim_value(frame: pd.DataFrame, i: int, gid: str):
         col = f"{gid}__canon" if f"{gid}__canon" in frame.columns else gid
@@ -265,10 +267,14 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
 
     def add(level, category, sub, key, field_name, present, deviating, values, rows, evidence, impact=0.0,
             difference=None, difference_pct=None, account=None, dimension="", currency=None):
+        """impact / difference are exact integer minor units; converted once here."""
+        impact_units = 0.0 if impact is None or (isinstance(impact, float) and np.isnan(impact)) else float(impact)
+        diff_dec = units_to_decimal(difference) if difference is not None else None
         breaks.append({
             "level": level, "category": category, "sub_category": sub, "key": str(key), "field": field_name,
             "sources": present, "deviating_source": deviating, "values": values, "rows": rows,
-            "evidence": evidence, "impact": float(impact or 0.0), "difference": difference,
+            "evidence": evidence, "impact_units": impact_units, "impact": units_to_float(impact_units) or 0.0,
+            "difference": str(diff_dec) if diff_dec is not None else None,
             "difference_pct": difference_pct, "account": account, "dimension": dimension, "currency": currency,
         })
 
@@ -278,7 +284,7 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
         st = {"records": int(len(f))}
         for gid in amount_groups:
             if gid in f.columns:
-                st[f"total_{names[gid]}"] = round(float(np.nansum(f[gid].values)), 2)
+                st[f"total_{names[gid]}"] = units_to_float(np.nansum(f[gid].values))
         stats["sources"][s.name] = st
 
     # ============================================================== transactional
@@ -354,9 +360,11 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
                 rows[by_id[s].name] = ri
             ri0 = rows[by_id[ref_sid].name]
             amt = float(canon[ref_sid].iloc[ri0][amount_gid]) if amount_gid and amount_gid in canon[ref_sid].columns else 0.0
+            amt = 0.0 if np.isnan(amt) else amt  # minor units
             acct = account_of(ref_sid, ri0)
             d = canon[ref_sid].iloc[ri0].get(date_gid) if date_gid else None
-            ev = {"present_in": pres_names, "missing_in": miss_names, "amount": amt, "date": d}
+            ev = {"present_in": pres_names, "missing_in": miss_names, "amount": units_to_float(amt),
+                  "amount_units": amt, "date": d}
             if d and settings.period:
                 ps, pe = period_bounds(settings.period)
                 if ps is not None:
@@ -383,9 +391,9 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
         if unexpected and missing and amount_gid:
             idx: dict[tuple, list[dict]] = {}
             for b in missing:
-                idx.setdefault((b["account"], round(b["evidence"]["amount"], 2)), []).append(b)
+                idx.setdefault((b["account"], b["evidence"]["amount_units"]), []).append(b)
             for b in unexpected:
-                cands = idx.get((b["account"], round(b["evidence"]["amount"], 2)), [])
+                cands = idx.get((b["account"], b["evidence"]["amount_units"]), [])
                 for c in cands:
                     if b["deviating_source"] in c["deviating_source"]:
                         d1, d2 = b["evidence"].get("date"), c["evidence"].get("date")
@@ -416,12 +424,15 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
             if arr.shape[1] >= 3:
                 others = arr[:, 1:]
                 agree_others = np.nanmax(others, axis=1) - np.nanmin(others, axis=1) <= tol_abs
-                anchor_off = np.abs(arr[:, 0] - np.nanmean(others, axis=1)) > np.maximum(tol_abs, tol_pct * np.abs(np.nanmean(others, axis=1)))
+                # the others agree, so use the first available one (keeps exact integer units)
+                first_idx = np.argmax(~np.isnan(others), axis=1)
+                other_ref = others[np.arange(len(others)), first_idx]
+                anchor_off = np.abs(arr[:, 0] - other_ref) > np.maximum(tol_abs, np.ceil(tol_pct * np.abs(other_ref)))
                 flip = agree_others & anchor_off & (np.sum(~np.isnan(others), axis=1) >= 2)
-                ref = np.where(flip, np.nanmean(others, axis=1), ref)
+                ref = np.where(flip, other_ref, ref)
             else:
                 flip = np.zeros(len(ref), dtype=bool)
-            tol = np.maximum(tol_abs, tol_pct * np.abs(ref))
+            tol = np.maximum(tol_abs, np.ceil(tol_pct * np.abs(ref)))  # minor units
             for j, s in enumerate(V.columns):
                 col = arr[:, j]
                 presm = pres_sub[s].values
@@ -448,7 +459,8 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
                     add("transaction", AMOUNT_MISMATCH, sig, k, names[gid],
                         [by_id[x].name for x in V.columns if pres_sub.at[k, x]], by_id[s].name, vals, rows, ev,
                         impact=float(col[i] - ref[i]) if not (np.isnan(col[i]) or np.isnan(ref[i])) else float(np.nan_to_num(ref[i])),
-                        difference=ev.get("difference"), difference_pct=ev.get("pct"), account=account_of(s, ri),
+                        difference=(col[i] - ref[i]) if not (np.isnan(col[i]) or np.isnan(ref[i])) else None,
+                        difference_pct=ev.get("pct"), account=account_of(s, ri),
                         currency=cur)
 
         for gid in compare_groups + dim_groups + [g for g in key_groups if kinds[g] == "date"]:
@@ -520,7 +532,9 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
                         sub = f"{names[gid]} mismatch"
                         cat = ATTRIBUTE_MISMATCH
                     amt = float(sub_wide.iloc[i].get(f"{refcol}::{amount_gid}") or 0) if amount_gid else 0.0
-                    ev["amount"] = amt
+                    amt = 0.0 if np.isnan(amt) else amt
+                    ev["amount"] = units_to_float(amt)
+                    ev["amount_units"] = amt
                     add("transaction", cat, sub, k, names[gid], list(vals), by_id[s].name, vals, rows, ev,
                         impact=0.0, account=account_of(refcol, int(sub_wide.iloc[i][f"{refcol}::_row"])) if primary_dim else None)
 
@@ -535,6 +549,9 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
     stats["transactional"] = key_stats
 
     # ============================================================== monetary (totals)
+    # all sums/differences below are exact integer minor units
+    agg_abs_units = to_units_tolerance(settings.aggregate_abs_tolerance)
+    agg_pct = settings.aggregate_pct_tolerance / 100.0
     totals = {}
     for gid in amount_groups:
         tot = {s.name: float(np.nansum(canon[s.id][gid].values)) for s in sources if gid in canon[s.id].columns}
@@ -546,16 +563,19 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
             if sname == anchor.name:
                 continue
             diff = v - a
-            tol = max(settings.aggregate_abs_tolerance, settings.aggregate_pct_tolerance / 100 * abs(a))
+            tol = max(agg_abs_units, float(np.ceil(agg_pct * abs(a))))
             if abs(diff) > tol:
-                contrib = _contributions(breaks, sname, None, None)
+                contrib = _contributions(breaks, sname, None)
                 add("aggregate", TOTAL_VARIANCE, f"{sname} total differs from {anchor.name}", f"TOTAL:{names[gid]}",
-                    names[gid], [anchor.name, sname], sname, {anchor.name: round(a, 2), sname: round(v, 2)}, {},
-                    {"reference": anchor.name, "variance": round(diff, 2), "explained": contrib,
-                     "residual": round(diff - contrib["total"], 2), "tolerance": round(tol, 2)},
-                    impact=diff, difference=round(diff, 2), difference_pct=round(diff / a * 100, 4) if a else None,
+                    names[gid], [anchor.name, sname], sname,
+                    {anchor.name: units_to_float(a), sname: units_to_float(v)}, {},
+                    {"reference": anchor.name, "variance": units_to_float(diff), "variance_exact": str(units_to_decimal(diff)),
+                     "explained": contrib, "residual": units_to_float(diff - contrib["total_units"]),
+                     "tolerance": units_to_float(tol)},
+                    impact=diff, difference=diff, difference_pct=round(diff / a * 100, 4) if a else None,
                     dimension="TOTAL")
-    stats["totals"] = {k: {s: round(v, 2) for s, v in t.items()} for k, t in totals.items()}
+    stats["totals"] = {k: {s: units_to_float(v) for s, v in t.items()} for k, t in totals.items()}
+    stats["totals_exact"] = {k: {s: str(units_to_decimal(v)) for s, v in t.items()} for k, t in totals.items()}
 
     # ============================================================== dimensional (roll-ups)
     dims: list[tuple[str, str, str]] = []  # (label, group id, column suffix)
@@ -593,21 +613,27 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
                 if sname == anchor.name:
                     continue
                 diff = table[sname] - table[anchor.name]
-                tol = np.maximum(settings.aggregate_abs_tolerance, settings.aggregate_pct_tolerance / 100 * table[anchor.name].abs())
+                tol = np.maximum(agg_abs_units, np.ceil(agg_pct * table[anchor.name].abs()))
                 for dv in table.index[(diff.abs() > tol).values]:
                     d = float(diff.at[dv])
                     acct_filter = dv if label == names.get(gid) else None
-                    contrib = _contributions(breaks, sname, acct_filter, None) if acct_filter is not None else {"total": 0.0, "items": []}
-                    residual = round(d - contrib["total"], 2)
-                    explained = acct_filter is not None and abs(residual) <= max(settings.aggregate_abs_tolerance, 0.01 * abs(d))
-                    sub = (f"Explained by {len(contrib['items'])} transaction break(s)" if explained
+                    if acct_filter is not None:
+                        contrib = _contributions(breaks, sname, acct_filter)
+                    elif len(table) == 1:
+                        contrib = _contributions(breaks, sname, None)  # single hierarchy node = whole source
+                    else:
+                        contrib = {"total": 0.0, "total_units": 0.0, "items": [], "count": 0}
+                    residual_units = d - contrib["total_units"]
+                    explained = contrib["count"] > 0 and abs(residual_units) <= max(agg_abs_units, abs(d) * 0.01)
+                    sub = (f"Explained by {contrib['count']} transaction break(s)" if explained
                            else f"{sname} {label} total differs from {anchor.name}")
+                    a_val = float(table.at[dv, anchor.name])
                     add("dimension", ROLLUP_VARIANCE, sub, f"{label}:{dv}", names[gid_amt], [anchor.name, sname], sname,
-                        {anchor.name: round(float(table.at[dv, anchor.name]), 2), sname: round(float(table.at[dv, sname]), 2)},
-                        {}, {"dimension": label, "dimension_value": str(dv), "variance": round(d, 2),
-                             "explained": contrib, "residual": residual, "fully_explained": bool(explained)},
-                        impact=d, difference=round(d, 2),
-                        difference_pct=round(d / table.at[dv, anchor.name] * 100, 4) if table.at[dv, anchor.name] else None,
+                        {anchor.name: units_to_float(a_val), sname: units_to_float(float(table.at[dv, sname]))},
+                        {}, {"dimension": label, "dimension_value": str(dv), "variance": units_to_float(d),
+                             "explained": contrib, "residual": units_to_float(residual_units),
+                             "fully_explained": bool(explained)},
+                        impact=d, difference=d, difference_pct=round(d / a_val * 100, 4) if a_val else None,
                         account=str(dv) if label == names.get(gid) else None, dimension=label)
                     n_breaks += 1
             rollup_stats[f"{label}/{names[gid_amt]}"] = {"members": int(len(table)), "breaks": n_breaks}
@@ -626,8 +652,8 @@ def reconcile(sources: list[ReconSource], mapping: dict, settings: ReconSettings
     return ReconResult(breaks=breaks, stats=stats, canonical=canon)
 
 
-def _contributions(breaks: list[dict], source_name: str, account, _unused) -> dict:
-    """Sum of signed transaction-level impacts for a source (optionally one account)."""
+def _contributions(breaks: list[dict], source_name: str, account) -> dict:
+    """Exact sum (minor units) of signed transaction-level impacts for a source (optionally one account)."""
     items, total = [], 0.0
     for b in breaks:
         if b["level"] != "transaction" or b["category"] in (TIMING_DIFFERENCE, ATTRIBUTE_MISMATCH, DATA_QUALITY):
@@ -641,10 +667,10 @@ def _contributions(breaks: list[dict], source_name: str, account, _unused) -> di
         if account is not None and str(b.get("account")) != str(account):
             if b["category"] != MAPPING_BREAK:
                 continue
-        impact = b["impact"]
+        impact = b["impact_units"]
         if b["category"] == MAPPING_BREAK:
             canon = b["evidence"].get("canonical", {})
-            amt = b["evidence"].get("amount", 0.0)
+            amt = b["evidence"].get("amount_units", 0.0)
             if account is None:
                 continue
             anchor_val = b.get("account")
@@ -657,5 +683,5 @@ def _contributions(breaks: list[dict], source_name: str, account, _unused) -> di
                 continue
         total += impact
         items.append({"key": b["key"], "category": b["category"], "sub_category": b["sub_category"],
-                      "impact": round(impact, 2)})
-    return {"total": round(total, 2), "items": items[:50], "count": len(items)}
+                      "impact": units_to_float(impact)})
+    return {"total": units_to_float(total), "total_units": total, "items": items[:50], "count": len(items)}

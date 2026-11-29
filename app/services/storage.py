@@ -9,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 
 from app.config import get_settings
+from app.services.object_store import ensure_local, persist
 
 
 def safe_name(name: str) -> str:
@@ -52,10 +53,11 @@ def _fmt(v) -> str:
 def save_dataset(df: pd.DataFrame, source_id: int, load_no: int, suffix: str = "") -> str:
     path = get_settings().datasets_dir / f"source_{source_id}_load_{load_no}{suffix}.parquet"
     df.to_parquet(path, index=False)
-    return str(path)
+    return persist(path)
 
 
 def load_dataset(path: str | None) -> pd.DataFrame:
+    path = ensure_local(path)
     if not path or not Path(path).exists():
         raise FileNotFoundError("Dataset not found - ingest the source first")
     df = pd.read_parquet(path)

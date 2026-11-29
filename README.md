@@ -111,11 +111,13 @@ flowchart LR
 |---|---|---|
 | UI | Vanilla JS ES modules, SVG charts/graphs, no build step | `frontend/` |
 | API | FastAPI, JWT bearer auth, role checks | `app/api/` |
-| Persistence | SQLAlchemy 2 (SQLite default, any SQLAlchemy URL e.g. PostgreSQL); datasets as Parquet | `app/models.py`, `app/services/storage.py` |
+| Persistence | SQLAlchemy 2 + Alembic migrations; PostgreSQL / Supabase (SQLite for local dev); JSONB on Postgres; money as `NUMERIC(24,6)` | `app/models.py`, `app/db.py`, `migrations/` |
+| Files | Parquet datasets, uploads, reports on local disk, mirrored to a private Supabase Storage bucket when enabled | `storage.py`, `object_store.py` |
 | Ingestion | pandas, defusedxml, httpx, SQLAlchemy | `app/services/ingestion.py` |
 | Data quality | profiling, scikit-learn IsolationForest, rules engine | `profiling.py`, `validation.py`, `rules_engine.py` |
 | Mapping AI | synonym lexicon + char n-gram TF-IDF, value overlap, Hungarian assignment (SciPy) | `nlp.py`, `mapping_engine.py` |
-| Reconciliation | pandas vectorised matching and roll-ups | `recon_engine.py` |
+| Reconciliation | pandas vectorised matching and roll-ups in exact integer minor units | `recon_engine.py`, `money.py` |
+| Reproducibility | SHA-256 dataset digests, stable break IDs, run fingerprints | `fingerprints.py` |
 | Intelligence | RCA signatures, k-NN learner on approved justifications, scoring, Holt forecasts | `rca.py`, `scoring.py`, `predictive.py` |
 | Outputs | ReportLab, openpyxl, SMTP/outbox, webhooks, DB writes, Jira/ServiceNow | `reporting.py`, `outbound.py`, `notify.py`, `ticketing.py` |
 | Orchestration | ingestion + run pipeline, background thread pool | `pipeline.py`, `app/runner.py` |
@@ -174,11 +176,12 @@ These counts are verified against an independent pandas computation in `tests/te
 
 * **Version control** – Git history with one commit per capability.
 * **Dependencies** – pinned in `requirements.txt` / `requirements-dev.txt`.
+* **Schema changes** – Alembic migrations only (`migrations/versions/`); the app upgrades to head on start-up (`ONERECON_AUTO_MIGRATE`), and `alembic check` must report no drift.
 * **Configuration & secrets** – environment variables / `.env` (git-ignored). Source configs reference secrets as `${ENV_VAR}`; credentials embedded in URLs are redacted in the UI and logs.
 * **Error handling** – friendly 4xx messages for bad input, global 500 handler, failed ingestions/runs are recorded with reasons and still produce reports.
 * **Logging** – console + rotating file `var/logs/onerecon.log`.
 * **Security** – PBKDF2 password hashing, JWT expiry, role-based endpoints, maker ≠ checker, defusedxml (XXE-safe), read-only SQL guard, safe expression evaluator for rules, upload size limits, sanitised file names, outbound folder sandboxing.
-* **Testing** – 27 pytest tests, positive and negative: connectors, rules, validation, mapping, reconciliation, RCA/scoring fairness, API flows, maker-checker, audit tampering, plus real-data verification.
+* **Testing** – 37 pytest tests (run on SQLite and on PostgreSQL), positive and negative: connectors, rules, validation, mapping, reconciliation, RCA/scoring fairness, API flows, maker-checker, audit tampering, plus real-data verification.
 
 ## 6. Assumptions
 
@@ -200,11 +203,59 @@ app/
   api/               auth, workflows & ingestion, mapping, runs/breaks/reports, admin (rules, audit, mq)
   services/          ingestion, profiling, validation, rules_engine, nlp, mapping_engine, recon_engine,
                      rca, scoring, predictive, lineage, reporting, outbound, notify, ticketing, copilot,
-                     llm, masking, storage, pipeline
+                     llm, masking, storage, object_store, money, fingerprints, pipeline
 frontend/            index.html, css/, js/ (api.js, ui.js, app.js, views/*)
 scripts/             run_ma_servers.py, seed_demo.py, create_user.py
 sample_data/         business_rules.txt (default rules), fx_rates.csv, client_type_mapping.csv
+migrations/          Alembic env, versions/, sql/postgres_upgrade_head.sql (offline SQL for Supabase)
 tests/               pytest suite (+ synthetic data generator)
 datasets/            place the provided dataset here (git-ignored)
 var/                 runtime data: DB, uploads, parquet datasets, reports, outbound, outbox, logs (git-ignored)
 ```
+
+## 8. Database, migrations and Supabase
+
+### Exact money
+Amounts are parsed as `Decimal` and reconciled as whole numbers of 10⁻⁴ units (`ONERECON_MONEY_DECIMALS=4`). They sit in
+float64 arrays that only ever hold integers, which stay exact up to 2⁵³ units (about 900 billion at 4 decimals), and anything larger raises
+`MoneyOverflow` rather than losing precision. Tolerances round *up* to whole units. Totals, variances and residuals are
+therefore exact: `0.1 + 0.2 == 0.3`, and summing 100,000 × 0.10 gives exactly 10,000.00. Differences and exposure are stored as
+`NUMERIC(24,6)` and returned by the API as decimal strings (`"3126284.96"`), so nothing goes through a float on the way to the UI.
+
+### Stable IDs and reproducible runs
+* **Break ID** (`fingerprint`): SHA-256 of level, category, key, field and deviating system. The same break always gets the same
+  ID across runs and reloads. Justification carry-forward keys on it, and the break shows whether its values are unchanged
+  since the approved decision (`content_hash`).
+* **Dataset digest** (`content_sha256`): set on every load and on every human correction.
+* **Run fingerprint**: covers input digests, the settings that affect results, the mapping (minus volatile metadata), mapping-file
+  digests and every break's content hash. Re-running the same inputs reproduces it exactly. This is verified on the real
+  August data and in `tests/test_api.py`.
+
+### Running on PostgreSQL / Supabase
+```bash
+# local Postgres
+export ONERECON_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/onerecon
+uvicorn app.main:app            # migrates to head on start-up
+
+# Supabase: the app connects through the transaction pooler (port 6543); OneRecon detects it and uses
+# NullPool without prepared statements. Migrations need a direct / session connection (port 5432).
+export ONERECON_DATABASE_URL='postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres'
+export ONERECON_MIGRATION_DATABASE_URL='postgresql://postgres:<password>@db.<ref>.supabase.co:5432/postgres'
+alembic upgrade head            # or apply migrations/sql/postgres_upgrade_head.sql in the SQL editor
+export ONERECON_AUTO_MIGRATE=false
+```
+**Data API lock-down.** Supabase exposes the `public` schema over its auto-generated REST API. OneRecon has its own API and
+roles, so every migration ends with `lock_down_for_supabase()`: Row Level Security is enabled on every table with **no
+policies**, and all privileges are revoked from `anon` and `authenticated`. Only the server-side database user can read or
+write. Check it in the dashboard's Security Advisor. With RLS on and no policies, "RLS enabled, no policy" notices are
+expected and intended.
+
+**Object storage.** Set `ONERECON_STORAGE_BACKEND=supabase`, `ONERECON_SUPABASE_URL` and `ONERECON_SUPABASE_SERVICE_KEY`
+(the secret / service-role key, server-side only). Every upload, dataset, mapping file and report is written to disk and
+pushed to the private bucket `ONERECON_STORAGE_BUCKET` (default `onerecon`, created on first use). Any file missing locally is
+fetched back on demand, so containers can be stateless.
+
+**Run the tests on Postgres:** `ONERECON_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/onerecon_test pytest -q`
+
+**New schema change:** edit `app/models.py`, then `alembic revision --autogenerate -m "what changed"`, review it, then
+`alembic upgrade head`. The template appends the Supabase lock-down automatically.

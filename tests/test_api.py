@@ -99,6 +99,16 @@ def test_end_to_end_workflow(client, inv, appr):
     assert client.post("/api/copilot", json={"question": "hi"}, headers=appr).status_code == 403
     assert client.get(f"/api/workflows/{wid}/forecast", headers=appr).status_code == 403
     assert client.get(f"/api/workflows/{wid}/forecast", headers=inv).status_code == 200
+    # reproducibility: identical inputs + settings => identical run fingerprint; breaks keep a stable identity
+    assert len(r["fingerprint"]) == 64 and all(len(x["fingerprint"]) == 64 for x in br["items"])
+    run2 = client.post(f"/api/workflows/{wid}/runs", headers=inv).json()
+    r2 = client.get(f"/api/runs/{run2['id']}", headers=inv).json()
+    assert r2["status"] == "success" and r2["fingerprint"] == r["fingerprint"]
+    br2 = client.get(f"/api/runs/{run2['id']}/breaks?level=transaction&limit=100", headers=inv).json()
+    again = next(x for x in br2["items"] if x["fingerprint"] == b1["fingerprint"])
+    assert again["code"] != b1["code"]  # display code is per run; fingerprint is the durable id
+    prev = client.get(f"/api/breaks/{again['id']}", headers=inv).json()["learned_suggestion"]["previous_justification"]
+    assert prev["break_code"] == b1["code"] and prev["status"] == "APPROVED" and prev["unchanged"] is True
 
 
 def test_audit_trail_is_tamper_evident(client, inv):
