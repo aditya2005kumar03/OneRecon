@@ -50,29 +50,33 @@ export function AppShell() {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <DemoBanner />
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-line bg-surface/95 px-6 backdrop-blur">
-          <div className="md:hidden"><Logo dark={false} /></div>
-          <nav aria-label="Mobile" className="flex gap-3 overflow-x-auto text-sm md:hidden">
+        <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
+          <div className="flex h-14 items-center justify-between gap-3 px-4 md:px-6">
+            <div className="md:hidden"><Logo dark={false} /></div>
+            <div className="hidden text-[13px] text-muted md:block">Reconciliation workspace</div>
+            <div className="flex items-center gap-1.5 sm:gap-3">
+              <Button variant="ghost" size="icon" onClick={toggle} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Light theme" : "Dark theme"}>
+                {theme === "dark" ? <Sun /> : <Moon />}
+              </Button>
+              <div className="hidden text-right leading-tight sm:block">
+                <div className="whitespace-nowrap text-[13px] font-medium">{user.full_name || user.username}</div>
+                <div className="whitespace-nowrap text-xs text-muted">{user.role === "approver" ? "Approver (checker)" : "Investigator (maker)"}</div>
+              </div>
+              <div className="grid size-8 shrink-0 place-items-center rounded-full bg-navy text-[13px] font-semibold text-navy-fg ring-1 ring-line-strong"
+                   title={`${user.full_name || user.username} · ${user.role === "approver" ? "Approver (checker)" : "Investigator (maker)"}`} aria-hidden>
+                {(user.username[0] ?? "?").toUpperCase()}
+              </div>
+              <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut /></Button>
+            </div>
+          </div>
+          {/* phones: the sidebar is hidden, so the pages get their own scrollable row under the top bar */}
+          <nav aria-label="Mobile" className="flex gap-5 overflow-x-auto px-4 pb-2.5 text-sm scrollbar-thin md:hidden">
             {[...work, ...config].filter((n) => !n.role || n.role === user.role).map((n) => (
-              <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cn("whitespace-nowrap", isActive ? "font-medium text-fg" : "text-muted")}>{n.label}</NavLink>
+              <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cn("whitespace-nowrap py-1 no-underline", isActive ? "font-medium text-fg shadow-[inset_0_-2px_0_var(--teal)]" : "text-muted")}>{n.label}</NavLink>
             ))}
           </nav>
-          <div className="hidden text-[13px] text-muted md:block">Reconciliation workspace</div>
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" onClick={toggle} aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"} title={theme === "dark" ? "Light theme" : "Dark theme"}>
-              {theme === "dark" ? <Sun /> : <Moon />}
-            </Button>
-            <div className="text-right leading-tight">
-              <div className="text-[13px] font-medium">{user.full_name || user.username}</div>
-              <div className="text-xs text-muted">{user.role === "approver" ? "Approver (checker)" : "Investigator (maker)"}</div>
-            </div>
-            <div className="grid size-8 place-items-center rounded-full bg-navy text-[13px] font-semibold text-navy-fg ring-1 ring-line-strong" aria-hidden>
-              {(user.username[0] ?? "?").toUpperCase()}
-            </div>
-            <Button variant="ghost" size="icon" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut /></Button>
-          </div>
         </header>
-        <main id="main" className="mx-auto w-full max-w-[1440px] flex-1 px-6 py-7">
+        <main id="main" className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 md:px-6 md:py-7">
           <Outlet />
         </main>
       </div>

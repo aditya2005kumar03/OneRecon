@@ -125,7 +125,7 @@ function WorkflowTable({ workflows }: { workflows: Workflow[] }) {
           const busy = w.status === "running" || lr?.status === "running" || lr?.status === "queued";
           return (
             <TR key={w.id}>
-              <TD>
+              <TD className="min-w-[11rem]">
                 <Link to={`/workflows/${w.id}`} className="font-medium">{w.name}</Link>
                 <div className="text-xs text-muted">{w.period ?? "No period"} · <StatusBadge status={w.status} className="ml-0.5 align-middle" /></div>
               </TD>
