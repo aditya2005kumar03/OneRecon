@@ -70,7 +70,7 @@ export function AppShell() {
             </div>
           </div>
           {/* phones: the sidebar is hidden, so the pages get their own scrollable row under the top bar */}
-          <nav aria-label="Mobile" className="flex gap-5 overflow-x-auto px-4 pb-2.5 text-sm scrollbar-thin md:hidden">
+          <nav aria-label="Mobile" className="flex gap-5 overflow-x-auto pb-2.5 pl-4 pr-12 text-sm scrollbar-none [mask-image:linear-gradient(to_right,black_85%,transparent)] md:hidden">
             {[...work, ...config].filter((n) => !n.role || n.role === user.role).map((n) => (
               <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => cn("whitespace-nowrap py-1 no-underline", isActive ? "font-medium text-fg shadow-[inset_0_-2px_0_var(--teal)]" : "text-muted")}>{n.label}</NavLink>
             ))}

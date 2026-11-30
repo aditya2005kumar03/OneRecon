@@ -10,11 +10,11 @@ export function PageHeader({ crumbs, title, description, actions, meta }: {
     <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0 max-w-3xl">
         {crumbs && crumbs.length > 0 && (
-          <nav aria-label="Breadcrumb" className="mb-1.5 flex items-center gap-1 text-[13px] text-muted">
+          <nav aria-label="Breadcrumb" className="mb-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[13px] text-muted">
             {crumbs.map((c, i) => (
-              <span key={i} className="flex items-center gap-1">
-                {i > 0 && <ChevronRight className="size-3.5" aria-hidden />}
-                {c.to ? <Link to={c.to} className="text-muted hover:text-fg">{c.label}</Link> : <span>{c.label}</span>}
+              <span key={i} className="flex min-w-0 max-w-full items-center gap-1 whitespace-nowrap">
+                {i > 0 && <ChevronRight className="size-3.5 shrink-0" aria-hidden />}
+                {c.to ? <Link to={c.to} className="truncate text-muted hover:text-fg">{c.label}</Link> : <span className="truncate">{c.label}</span>}
               </span>
             ))}
           </nav>
