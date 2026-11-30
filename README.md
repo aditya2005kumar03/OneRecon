@@ -241,7 +241,7 @@ The sign-in page then shows the two one-click demo accounts.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # backend: 102 tests
+pytest                                   # backend: 107 tests
 cd web && npx vitest run                 # frontend: 46 tests
 ```
 

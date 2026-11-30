@@ -8,7 +8,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app import audit
@@ -202,6 +202,23 @@ class SubmitIn(BaseModel):
     comment: str = ""
 
 
+def _claim(db: Session, b: Break, allowed: tuple[str, ...], new_status: str, action: str, **extra) -> None:
+    """Move the break to `new_status` only if it is still in one of `allowed`, in one conditional UPDATE.
+
+    The status checks before this are made on what the request read. Two requests that read the break at the same
+    moment both pass them; the database applies the conditional UPDATEs one after the other, so only the first finds
+    the break still in an allowed status. The other changes nothing and gets 409.
+    """
+    cond = [Break.id == b.id, Break.status.in_(allowed)]
+    cond += [getattr(Break, col) != val for col, val in extra.pop("unless", {}).items()]
+    res = db.execute(update(Break).where(*cond).values(status=new_status).execution_options(synchronize_session=False))
+    if res.rowcount != 1:
+        db.refresh(b)
+        raise HTTPException(409, f"Break {b.code} was just changed by someone else (now {b.status}) - "
+                                 f"reload it before you {action}")
+    b.status = new_status
+
+
 def _submit(db: Session, b: Break, body: SubmitIn, user: User, via: str = "ui"):
     if b.status not in ACTIONABLE:
         raise HTTPException(409, f"Break {b.code} is {b.status} - only OPEN or REJECTED breaks can be submitted")
@@ -218,8 +235,9 @@ def _submit(db: Session, b: Break, body: SubmitIn, user: User, via: str = "ui"):
         b.cause_source = "ai_overridden"
     if b.resolution_category not in RESOLUTION_CATEGORIES:
         raise HTTPException(400, f"Category must be one of: {', '.join(RESOLUTION_CATEGORIES)}")
+    _claim(db, b, ACTIONABLE, "SUBMITTED", "submit it")
     b.investigator_comment = body.comment or None
-    b.status, b.submitted_by, b.submitted_at = "SUBMITTED", user.username, utcnow()
+    b.submitted_by, b.submitted_at = user.username, utcnow()
     b.decided_by = b.decided_at = b.approver_comment = None
     audit.record(db, user, "break_submitted", "break", b.id, b.workflow_id,
                  {"code": b.code, "before": before, "cause": b.resolution_cause, "category": b.resolution_category,
@@ -256,6 +274,7 @@ def accept_match(bid: int, body: AcceptMatchIn, user: User = Depends(require_inv
         raise HTTPException(409, f"Break {b.code} is {b.status} - only OPEN or REJECTED breaks can be submitted")
     link = _link_of(sm)
     before = {"status": b.status, "cause": b.resolution_cause, "category": b.resolution_category}
+    _claim(db, b, ACTIONABLE, "SUBMITTED", "accept this match")
     other = link["source_key"] if sm.get("side") == "anchor" else link["anchor_key"]
     b.resolution_cause = (f"Same transaction as {other} in {sm['source'] if sm.get('side') == 'anchor' else 'the anchor'} "
                           f"(probabilistic match, p={float(sm['probability']):.3f})"
@@ -264,7 +283,7 @@ def accept_match(bid: int, body: AcceptMatchIn, user: User = Depends(require_inv
     b.cause_source = "match_suggestion"
     b.ai_evidence = {**(b.ai_evidence or {}), "proposed_link": link}
     b.investigator_comment = body.comment or None
-    b.status, b.submitted_by, b.submitted_at = "SUBMITTED", user.username, utcnow()
+    b.submitted_by, b.submitted_at = user.username, utcnow()
     b.decided_by = b.decided_at = b.approver_comment = None
     audit.record(db, user, "break_submitted", "break", b.id, b.workflow_id,
                  {"code": b.code, "before": before, "cause": b.resolution_cause, "category": b.resolution_category,
@@ -337,7 +356,8 @@ def _decide(db: Session, b: Break, body: DecisionIn, user: User, via: str = "ui"
         raise HTTPException(403, "Maker-checker: you cannot authorise a break you submitted")
     if body.decision == "reject" and len(body.comment.strip()) < 3:
         raise HTTPException(400, "A comment is required when rejecting")
-    b.status = "APPROVED" if body.decision == "approve" else "REJECTED"
+    _claim(db, b, ("SUBMITTED",), "APPROVED" if body.decision == "approve" else "REJECTED",
+           "decide it", unless={"submitted_by": user.username})
     b.decided_by, b.decided_at, b.approver_comment = user.username, utcnow(), body.comment or None
     if body.decision == "approve":
         _apply_link(db, b, user)
