@@ -36,7 +36,14 @@ describe("demo affordances", () => {
     expect(login).toHaveBeenCalledWith("demo-investigator", "demo-investigator");
     await userEvent.click(screen.getByRole("button", { name: "Try as approver" }));
     expect(login).toHaveBeenCalledWith("demo-approver", "demo-approver");
-    expect(screen.getByText(/generated and resets every night/)).toBeInTheDocument();
+    expect(screen.queryByText(/generated and resets every night/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Try the demo" })).toBeInTheDocument();
+    const first = screen.getByText("Investigators explain breaks.");   // one line each, in this order
+    const second = screen.getByText("Approvers authorise them.");
+    expect(first).toHaveClass("block");
+    expect(second).toHaveClass("block");
+    expect(first.parentElement).toBe(second.parentElement);
+    expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("offers sample files only in demo mode", async () => {

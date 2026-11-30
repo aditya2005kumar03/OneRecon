@@ -36,7 +36,10 @@ export function DemoSignIn({ login }: { login: (u: string, p: string) => Promise
   return (
     <section aria-label="Demo" className="mb-8 rounded-lg border border-line bg-surface p-4">
       <h2 className="text-base">Try the demo</h2>
-      <p className="mt-1 text-[13px] text-muted">The data is generated and resets every night. Investigators explain breaks; approvers authorise them.</p>
+      <p className="mt-1 text-[13px] text-muted">
+        <span className="block">Investigators explain breaks.</span>
+        <span className="block">Approvers authorise them.</span>
+      </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {data.demo_users.map((u) => (
           <Button key={u.username} variant={u.role === "investigator" ? "primary" : "secondary"} disabled={!!busy} onClick={() => go(u.username, u.password)}>
