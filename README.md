@@ -16,7 +16,7 @@ approval with a tamper-evident audit trail.
 Sign in with one click as an **investigator** or an **approver**. The demo runs on generated data, is shared by all
 visitors and resets every night.
 
-![Dashboard](docs/img/dashboard.png)
+![A tour of the demo: sign in, dashboard, a run, the investigation queue and a break with its suggested root cause](docs/img/demo.gif)
 
 ## Contents
 
@@ -247,7 +247,7 @@ The sign-in page then shows the two one-click demo accounts.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # backend: 108 tests
+pytest                                   # backend: 110 tests
 cd web && npx vitest run                 # frontend: 46 tests
 ```
 
