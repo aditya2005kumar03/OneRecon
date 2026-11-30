@@ -71,3 +71,11 @@ def test_index_is_never_revalidated_against_an_old_build(tmp_path, monkeypatch):
     conditional = {"If-None-Match": old.headers.get("etag", "*"), "If-Modified-Since": old.headers.get("date", "")}
     new = c.get("/login", headers=conditional)
     assert new.status_code == 200 and "REACT" in new.text
+
+
+def test_health_answers_head_for_uptime_monitors(tmp_path, monkeypatch):
+    """UptimeRobot checks with HEAD; a 405 there shows the site as down although it is up."""
+    c = _client(tmp_path, monkeypatch)
+    r = c.head("/api/health")
+    assert r.status_code == 200 and r.content == b""
+    assert c.get("/api/health").json()["status"] == "ok"

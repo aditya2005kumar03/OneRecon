@@ -104,7 +104,7 @@ def create_app() -> FastAPI:
         from app import demo
         return demo.config_payload()
 
-    @app.get("/api/health")
+    @app.api_route("/api/health", methods=["GET", "HEAD"])  # uptime monitors check with HEAD
     def health():
         return {"status": "ok", "service": "OneRecon"}
 
