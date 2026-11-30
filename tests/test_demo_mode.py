@@ -160,3 +160,36 @@ def test_api_url_query_is_kept_with_pagination():
     df, _ = fetch_api({"url": "http://ma.local/api/x?period=202607", "data_path": "data",
                        "pagination": {"type": "page", "page_size": 10}}, httpx.Client(transport=httpx.MockTransport(handler)))
     assert len(df) == 1 and seen[0]["period"] == "202607" and seen[0]["page"] == "1"
+
+
+def _last_login_details(username):
+    import json
+    from sqlalchemy import select
+    from app.db import session_scope
+    from app.models import AuditLog
+    with session_scope() as db:
+        row = db.scalars(select(AuditLog).where(AuditLog.username == username, AuditLog.action.in_(("login", "login_failed")))
+                         .order_by(AuditLog.id.desc())).first()
+        d = row.details
+        return json.loads(d) if isinstance(d, str) else (d or {})
+
+
+def test_demo_audit_does_not_record_visitor_ip(client, demo_on):
+    # Every demo visitor can read the audit trail, so it must not show other visitors' addresses.
+    from app.db import session_scope
+    from app.security import hash_password
+    from app.models import ROLE_INVESTIGATOR, User
+    with session_scope() as db:
+        if not db.query(User).filter(User.username == "demo-investigator").first():
+            db.add(User(username="demo-investigator", role=ROLE_INVESTIGATOR,
+                        password_hash=hash_password("demo-investigator"), created_by="test"))
+            db.commit()
+    assert client.post("/api/auth/login", json={"username": "demo-investigator", "password": "demo-investigator"}).status_code == 200
+    assert "ip" not in _last_login_details("demo-investigator")
+    assert client.post("/api/auth/login", json={"username": "nobody-demo", "password": "wrong"}).status_code == 401
+    assert "ip" not in _last_login_details("nobody-demo")
+
+
+def test_audit_records_ip_outside_demo(client, inv):
+    assert client.post("/api/auth/login", json={"username": "nobody-real", "password": "wrong"}).status_code == 401
+    assert "ip" in _last_login_details("nobody-real")

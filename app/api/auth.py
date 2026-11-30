@@ -19,14 +19,21 @@ class LoginIn(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+def _login_details(request: Request) -> dict:
+    # The public demo's audit trail is readable by every visitor, so it keeps no visitor addresses.
+    if demo.on():
+        return {}
+    return {"ip": request.client.host if request.client else ""}
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.username == body.username.strip()))
     if not user or not user.is_active or not verify_password(body.password, user.password_hash):
         audit.record(db, body.username.strip()[:64], "login_failed", "user", body.username.strip()[:64],
-                     details={"ip": request.client.host if request.client else ""})
+                     details=_login_details(request))
         raise HTTPException(401, "Invalid username or password")
-    audit.record(db, user, "login", "user", user.id, details={"ip": request.client.host if request.client else ""})
+    audit.record(db, user, "login", "user", user.id, details=_login_details(request))
     return {"token": create_token(user), "user": user_dict(user)}
 
 
