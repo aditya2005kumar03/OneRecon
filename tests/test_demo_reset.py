@@ -38,6 +38,20 @@ def test_reset_requires_secret(client, demo_on, monkeypatch):
     assert client.get("/api/demo/reset", headers={"Authorization": "Bearer cron-xyz"}).status_code == 200
 
 
+def test_overlapping_reset_is_refused_not_interleaved(client, demo_on, monkeypatch):
+    """A second reset while one is running (a double-clicked Run, a retried cron) must not wipe the first mid-way."""
+    from app.services import demo_seed
+    started = []
+    monkeypatch.setattr(demo_seed, "_rebuild", lambda: started.append(1) or {"ok": True})
+    with demo_seed.exclusive_reset():
+        r = client.post("/api/demo/reset", headers={"Authorization": "Bearer s3cret-reset"})
+    assert r.status_code == 409, r.text
+    assert "already running" in r.json()["detail"]
+    assert started == []
+    r = client.post("/api/demo/reset", headers={"Authorization": "Bearer s3cret-reset"})  # lock released
+    assert r.status_code == 200 and started == [1]
+
+
 def test_ma_endpoint_pages_like_the_dataset_server(client, demo_on):
     r = client.get("/api/demo/ma/transactions?period=202608&page=2&per_page=1000").json()
     full = json.loads((ROOT / "demo" / "data" / "ma_202608.json").read_text())["data"]

@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from sqlalchemy import select, text
@@ -136,7 +138,43 @@ def _approve_history(c, inv: dict, appr: dict, run_id: int) -> int:
                                                                      "comment": "Demo history: authorised"}))["decided"]
 
 
+class ResetInProgress(RuntimeError):
+    """Another reset is running; a second one would wipe it mid-way."""
+
+
+_RESET_LOCK_KEY = 4_206_301  # any constant: names the advisory lock in Postgres
+_local_lock = threading.Lock()
+
+
+@contextmanager
+def exclusive_reset():
+    """Hold the reset lock for the duration, or raise ResetInProgress at once.
+    Postgres: a transaction-level advisory lock. It is released when the transaction ends, so it is safe behind a
+    transaction-mode pooler (Supavisor), which pins one server connection only while a transaction is open.
+    SQLite (local and tests): a process lock."""
+    from app.db import get_engine
+    engine = get_engine()
+    if engine.dialect.name == "postgresql":
+        with engine.connect() as conn, conn.begin():
+            if not conn.scalar(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": _RESET_LOCK_KEY}):
+                raise ResetInProgress
+            yield
+        return
+    if not _local_lock.acquire(blocking=False):
+        raise ResetInProgress
+    try:
+        yield
+    finally:
+        _local_lock.release()
+
+
 def reset() -> dict:
+    """Wipe the demo and rebuild it, unless a reset is already running (then ResetInProgress)."""
+    with exclusive_reset():
+        return _rebuild()
+
+
+def _rebuild() -> dict:
     """Wipe the demo and rebuild it. Returns what was built and how long each step took."""
     from app.demo import DEMO_USERS
     from app.main import bootstrap

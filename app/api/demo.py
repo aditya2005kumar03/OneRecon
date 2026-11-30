@@ -70,4 +70,7 @@ def reset(authorization: str | None = Header(None)):
     if not _authorised(authorization):
         raise HTTPException(401, "Not authorised")
     from app.services import demo_seed
-    return demo_seed.reset()
+    try:
+        return demo_seed.reset()
+    except demo_seed.ResetInProgress:
+        raise HTTPException(409, "A demo reset is already running. Try again in a minute.")

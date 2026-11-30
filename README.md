@@ -5,7 +5,7 @@ OneRecon loads the three systems, maps their fields, matches every transaction (
 changed), explains each break with its likely root cause, and routes every explanation through maker-checker
 approval with a tamper-evident audit trail.
 
-**Live demo:** _link added after deployment_
+**Live demo: [onerecon-tau.vercel.app](https://onerecon-tau.vercel.app)**
 
 Sign in with one click as an **investigator** or an **approver**. The demo runs on generated data, is shared by all
 visitors and resets every night.
@@ -241,7 +241,7 @@ The sign-in page then shows the two one-click demo accounts.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # backend: 101 tests
+pytest                                   # backend: 102 tests
 cd web && npx vitest run                 # frontend: 46 tests
 ```
 
@@ -264,7 +264,8 @@ The live demo runs on **Vercel** and a free **Supabase** project.
 - On a serverless host there is no background worker, so runs execute inside the request (`ONERECON_RUN_INLINE`, on by
   default in demo mode).
 - A Vercel cron job calls `/api/demo/reset` every night at 02:00 IST. The reset wipes the database and storage, then
-  rebuilds the three demo workflows through OneRecon's own API, in about 20 seconds.
+  rebuilds the three demo workflows through OneRecon's own API, in about 30 seconds. A second reset that arrives while
+  one is running is refused (a Postgres advisory lock), so a double-clicked Run can't wipe a reset half-way.
 
 ## Configuration
 
