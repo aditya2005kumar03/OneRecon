@@ -106,7 +106,18 @@ def create_app() -> FastAPI:
 
     @app.api_route("/api/health", methods=["GET", "HEAD"])  # uptime monitors check with HEAD
     def health():
-        return {"status": "ok", "service": "OneRecon"}
+        """Up only if the database answers too: a monitor should go red when the database is unreachable.
+        The cheap query also counts as database activity, so a free Supabase project is not paused as idle."""
+        from sqlalchemy import text
+        from app import db as dbmod
+        try:
+            with dbmod.get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except Exception as exc:  # report the state, never the connection details
+            log.warning("Health check: database unreachable (%s)", exc.__class__.__name__)
+            return JSONResponse(status_code=503, content={"status": "error", "service": "OneRecon",
+                                                          "database": "unreachable"})
+        return {"status": "ok", "service": "OneRecon", "database": "ok"}
 
     _mount_frontends(app)
     return app

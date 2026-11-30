@@ -79,3 +79,19 @@ def test_health_answers_head_for_uptime_monitors(tmp_path, monkeypatch):
     r = c.head("/api/health")
     assert r.status_code == 200 and r.content == b""
     assert c.get("/api/health").json()["status"] == "ok"
+
+
+def test_health_checks_the_database(tmp_path, monkeypatch):
+    """An uptime monitor should see 'down' when the database is unreachable, not only when the server is."""
+    c = _client(tmp_path, monkeypatch)
+    ok = c.get("/api/health")
+    assert ok.status_code == 200 and ok.json() == {"status": "ok", "service": "OneRecon", "database": "ok"}
+
+    from sqlalchemy import create_engine
+    import app.db
+    broken = create_engine(f"sqlite:///{tmp_path}/no/such/dir/x.db")
+    monkeypatch.setattr(app.db, "get_engine", lambda: broken)
+    down = c.get("/api/health")
+    assert down.status_code == 503
+    assert down.json() == {"status": "error", "service": "OneRecon", "database": "unreachable"}  # no details leaked
+    assert c.head("/api/health").status_code == 503
