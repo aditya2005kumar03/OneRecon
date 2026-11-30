@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
@@ -138,7 +138,9 @@ def _mount_frontends(app: FastAPI) -> None:
         candidate = (dist / path).resolve()
         if path and candidate.is_file() and dist in candidate.parents:
             return FileResponse(candidate)
-        return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})
+        # The page is tiny and names the hashed assets of this build, so it is never cached or revalidated: the
+        # mtime/size validator FileResponse would add matches across Vercel deploys (fixed mtime, same size).
+        return HTMLResponse((dist / "index.html").read_bytes(), headers={"Cache-Control": "no-store"})
 
 
 app = create_app()

@@ -55,3 +55,19 @@ def test_without_a_build_the_classic_ui_is_served_at_root(tmp_path, monkeypatch)
     finally:
         get_settings.cache_clear()
     assert r.status_code == 200 and "/static/js/app.js" in r.text
+
+
+def test_index_is_never_revalidated_against_an_old_build(tmp_path, monkeypatch):
+    """Vercel gives every bundled file the same 2018 timestamp, and a rebuilt index.html can have the same size.
+    A validator built from mtime and size then matches the previous deploy's page: the browser gets 304, keeps
+    the old page, and that page asks for asset hashes that no longer exist (a blank screen after every deploy)."""
+    c = _client(tmp_path, monkeypatch)
+    index = tmp_path / "dist" / "index.html"
+    old = c.get("/login")
+    index.write_text(index.read_text().replace("react", "REACT"))   # new build, same size
+    for name in ("etag", "last-modified"):
+        assert name not in old.headers, name                        # nothing to revalidate against
+    assert old.headers["cache-control"] == "no-store"
+    conditional = {"If-None-Match": old.headers.get("etag", "*"), "If-Modified-Since": old.headers.get("date", "")}
+    new = c.get("/login", headers=conditional)
+    assert new.status_code == 200 and "REACT" in new.text
