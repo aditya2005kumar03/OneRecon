@@ -255,7 +255,9 @@ hackathon dataset skip when it isn't present.
 The live demo runs on **Vercel** and a free **Supabase** project.
 
 - Vercel builds the React app (`buildCommand` in `vercel.json`) and deploys `app/main.py` as a single Python function
-  that serves both the API and the built UI.
+  that serves both the API and the built UI. The function runs in Mumbai (`bom1`), next to the database. With
+  pandas, scikit-learn, DuckDB, PyArrow and Splink it is about 535 MB, so it uses Vercel's large-function support
+  (`VERCEL_SUPPORT_LARGE_FUNCTIONS=1`).
 - Supabase holds the PostgreSQL database (reached through its transaction pooler) and a private storage bucket. Every
   table has Row Level Security on and no grants to Supabase's public API roles, so the data is only reachable through
   OneRecon.
